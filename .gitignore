@@ -1,0 +1,35 @@
+node_modules/
+.pnpm-store/
+
+# env
+.env
+.env.*
+!.env.example
+
+# next
+apps/web/.next/
+apps/web/out/
+*.tsbuildinfo
+next-env.d.ts
+
+# expo
+apps/driver/.expo/
+apps/driver/dist/
+apps/driver/web-build/
+apps/driver/android/
+apps/driver/ios/
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# supabase
+supabase/.branches/
+supabase/.temp/
+
+# misc
+.DS_Store
+coverage/
+.vercel
+.turbo
