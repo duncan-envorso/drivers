@@ -4,6 +4,8 @@ export interface AdminTrip {
   id: string;
   status: TripStatus;
   fare_cents: number;
+  distance_m: number | null;
+  passengers: number;
   paid_by: PaymentMethod | null;
   needs_card: boolean;
   from_zone: string;
@@ -24,6 +26,10 @@ export interface AdminZone {
   name: string;
   active: boolean;
   area_km2: number;
+  /** Null means the zone uses the default pricing. */
+  base_fare_cents: number | null;
+  per_km_cents: number | null;
+  min_fare_cents: number | null;
   geojson: unknown;
 }
 

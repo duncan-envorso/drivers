@@ -15,12 +15,23 @@ function fail(error: { message: string; hint?: string | null }): never {
   throw new Error((error.hint && TRIP_ERROR_MESSAGES[error.hint]) || error.message);
 }
 
-export async function quoteFare(pickup: LatLng, dropoff: LatLng): Promise<FareQuote> {
+/**
+ * The price for a trip. roadDistanceM comes from roadDistanceMetres(); when
+ * it's null the database estimates the distance from the straight line.
+ */
+export async function quoteFare(
+  pickup: LatLng,
+  dropoff: LatLng,
+  roadDistanceM: number | null,
+  passengers: number,
+): Promise<FareQuote> {
   const { data, error } = await supabase.rpc('quote_fare', {
     p_pickup_lat: pickup.lat,
     p_pickup_lng: pickup.lng,
     p_dropoff_lat: dropoff.lat,
     p_dropoff_lng: dropoff.lng,
+    p_road_distance_m: roadDistanceM,
+    p_passengers: passengers,
   });
   if (error) fail(error);
   return data as FareQuote;
@@ -32,6 +43,10 @@ export async function requestTrip(input: {
   pickupNote: string;
   dropoffNote: string;
   needsCard: boolean;
+  roadDistanceM: number | null;
+  passengers: number;
+  /** The price the rider was shown. Booking fails with fare_changed if it has moved. */
+  quotedFareCents: number;
 }): Promise<Trip> {
   const { data, error } = await supabase.rpc('request_trip', {
     p_pickup_lat: input.pickup.lat,
@@ -41,6 +56,9 @@ export async function requestTrip(input: {
     p_pickup_note: input.pickupNote,
     p_dropoff_note: input.dropoffNote,
     p_needs_card: input.needsCard,
+    p_road_distance_m: input.roadDistanceM,
+    p_quoted_fare_cents: input.quotedFareCents,
+    p_passengers: input.passengers,
   });
   if (error) fail(error);
   return data as Trip;

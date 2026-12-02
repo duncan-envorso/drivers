@@ -62,26 +62,90 @@ export async function deleteZone(id: string): Promise<ZoneResult> {
   }
 }
 
-/** Fares are typed in rands, e.g. 40 or 42.50. Blank removes the fare. */
-export async function saveFares(formData: FormData) {
+/** "R40", "42,50" or "42.50" to cents. Blank is null; anything else is an error message. */
+function randsToCents(value: FormDataEntryValue | null, label: string): number | null | string {
+  const text = String(value ?? '')
+    .trim()
+    .replace(/^R\s*/i, '')
+    .replace(/\s/g, '')
+    .replace(',', '.');
+  if (text === '') return null;
+  const rands = Number(text);
+  if (!Number.isFinite(rands) || rands < 0 || rands > 10000)
+    return `“${String(value)}” isn’t a valid amount for ${label}.`;
+  return Math.round(rands * 100);
+}
+
+function numberIn(value: FormDataEntryValue | null, min: number, max: number): number | null {
+  const n = Number(
+    String(value ?? '')
+      .trim()
+      .replace(',', '.'),
+  );
+  return String(value ?? '').trim() !== '' && Number.isFinite(n) && n >= min && n <= max ? n : null;
+}
+
+/** The default pricing. Amounts are typed in rands. */
+export async function savePricing(formData: FormData) {
+  const amounts: Record<string, number> = {};
+  for (const [field, label] of [
+    ['base_fare_cents', 'the base fare'],
+    ['per_km_cents', 'the rate per km'],
+    ['min_fare_cents', 'the minimum fare'],
+    ['extra_passenger_cents', 'each extra passenger'],
+  ] as const) {
+    const cents = randsToCents(formData.get(field), label);
+    if (cents === null) back(`Fill in ${label}.`);
+    if (typeof cents === 'string') back(cents);
+    amounts[field] = cents;
+  }
+  const night = numberIn(formData.get('night_multiplier'), 1, 3);
+  const peak = numberIn(formData.get('peak_multiplier'), 1, 3);
+  if (night === null || peak === null)
+    back('Night and busy-time multipliers must be between 1 and 3, e.g. 1.2 for 20% more.');
+  const start = numberIn(formData.get('night_start_hour'), 0, 23);
+  const end = numberIn(formData.get('night_end_hour'), 0, 23);
+  if (start === null || end === null || !Number.isInteger(start) || !Number.isInteger(end)) {
+    back('Night hours must be whole hours from 0 to 23.');
+  }
+
+  const supabase = await createClient();
+  const { error } = await supabase.rpc('admin_save_fare_settings', {
+    p: {
+      ...amounts,
+      night_multiplier: night,
+      peak_multiplier: peak,
+      night_start_hour: start,
+      night_end_hour: end,
+    },
+  });
+  if (error) back(error.message);
+  back(undefined, 'Saved the pricing.');
+}
+
+/** Each zone's own base fare, rate and minimum. Blank uses the default. */
+export async function saveZonePricing(formData: FormData) {
   const supabase = await createClient();
   let changed = 0;
-  for (const [key, value] of formData.entries()) {
-    if (!key.startsWith('fare:')) continue;
-    const [, a, b] = key.split(':');
-    const before = String(formData.get(`before:${a}:${b}`) ?? '');
-    const text = String(value).trim().replace(/^R\s*/i, '').replace(',', '.');
-    if (text === before) continue;
-
-    let cents: number | null = null;
-    if (text !== '') {
-      const rands = Number(text);
-      if (!Number.isFinite(rands) || rands <= 0 || rands > 10000) back(`“${value}” isn’t a valid fare.`);
-      cents = Math.round(rands * 100);
-    }
-    const { error } = await supabase.rpc('admin_set_fare', { p_zone_a: a, p_zone_b: b, p_price_cents: cents });
+  const ids = formData.getAll('zone').map(String);
+  for (const id of ids) {
+    const fields = ['base_fare_cents', 'per_km_cents', 'min_fare_cents'] as const;
+    const now = fields.map((f) => String(formData.get(`${f}:${id}`) ?? '').trim());
+    const before = fields.map((f) => String(formData.get(`before:${f}:${id}`) ?? ''));
+    if (now.every((v, i) => v === before[i])) continue;
+    const name = String(formData.get(`name:${id}`) ?? 'the zone');
+    const cents = fields.map((f) => randsToCents(formData.get(`${f}:${id}`), name));
+    const bad = cents.find((c) => typeof c === 'string');
+    if (bad) back(bad as string);
+    const [base, perKm, min] = cents as (number | null)[];
+    const { error } = await supabase.rpc('admin_set_zone_pricing', {
+      p_zone_id: id,
+      p_base_fare_cents: base,
+      p_per_km_cents: perKm,
+      p_min_fare_cents: min,
+    });
     if (error) back(error.message);
     changed++;
   }
-  back(undefined, changed ? `Saved ${changed} fare${changed === 1 ? '' : 's'}.` : 'Nothing changed.');
+  back(undefined, changed ? `Saved pricing for ${changed} zone${changed === 1 ? '' : 's'}.` : 'Nothing changed.');
 }

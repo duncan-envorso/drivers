@@ -33,8 +33,9 @@ from public.document_requirements r,
 select test.as_user('d1000000-0000-0000-0000-00000000000a');
 select test.fails($$select public.admin_save_zone(null, 'West', '{"type":"Polygon","coordinates":[[[18.56,-34.06],[18.64,-34.06],[18.64,-34.02],[18.56,-34.02],[18.56,-34.06]]]}')$$,
                   'only admins', 'drivers cannot change fare zones');
-select test.fails($$insert into public.fare_rules values (gen_random_uuid(), gen_random_uuid(), 1)$$,
-                  'permission denied', 'apps cannot write fares directly');
+select test.fails($$select public.admin_save_fare_settings('{"base_fare_cents":1}')$$,
+                  'only admins', 'drivers cannot change pricing');
+select test.fails($$select * from public.fare_settings$$, 'permission denied', 'apps cannot read pricing directly');
 
 select test.as_user('a2000000-0000-0000-0000-000000000001');
 select test.fails($$select public.admin_save_zone(null, 'Bad', '{"type":"Point","coordinates":[18.6,-34.0]}')$$,
@@ -49,34 +50,78 @@ select public.admin_save_zone(null, 'West',
   '{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"Polygon","coordinates":[[[18.56,-34.06],[18.64,-34.06],[18.64,-34.02],[18.56,-34.02],[18.56,-34.06]]]}}]}');
 select public.admin_save_zone(null, 'East',
   '{"type":"Polygon","coordinates":[[[18.64,-34.06],[18.72,-34.06],[18.72,-34.02],[18.64,-34.02],[18.64,-34.06]]]}');
-select public.admin_set_fare((select id from public.fare_zones where name = 'West'),
-                             (select id from public.fare_zones where name = 'East'), 4000);
-select public.admin_set_fare((select id from public.fare_zones where name = 'West'),
-                             (select id from public.fare_zones where name = 'West'), 2500);
-select test.eq((select count(*) from public.fare_rules), 3::bigint, 'fares are stored both ways');
+-- Fixed pricing for the tests: R10 plus R5 a km, at least R15, R10 an extra
+-- passenger, and no night or peak band, so the time the tests run doesn't matter.
+select test.fails($$select public.admin_save_fare_settings('{"base_fare_cents":1000}')$$,
+                  'every pricing field', 'all pricing fields are needed');
+select test.fails($$select public.admin_save_fare_settings('{"base_fare_cents":1000,"per_km_cents":500,"min_fare_cents":50,"extra_passenger_cents":1000,"night_multiplier":1,"night_start_hour":20,"night_end_hour":5,"peak_multiplier":1}')$$,
+                  'minimum fare must be', 'a minimum under R1 is refused');
+select test.fails($$select public.admin_save_fare_settings('{"base_fare_cents":"lots"}')$$,
+                  'isn''t a number', 'nonsense pricing is refused');
+select public.admin_save_fare_settings('{"base_fare_cents":1000,"per_km_cents":500,"min_fare_cents":1500,"extra_passenger_cents":1000,"night_multiplier":"1.00","night_start_hour":20,"night_end_hour":5,"peak_multiplier":1}');
+select test.eq((public.admin_fare_settings() ->> 'per_km_cents')::int, 500, 'admin reads pricing');
+-- West has its own rate and minimum; East uses the default.
+select public.admin_set_zone_pricing((select id from public.fare_zones where name = 'West'), null, 400, 3000);
+select test.eq((select z ->> 'per_km_cents' from jsonb_array_elements(public.admin_zones()) z where z ->> 'name' = 'West'),
+               '400', 'admin sees a zone''s own pricing');
 select test.eq(jsonb_array_length(public.admin_zones()), 2, 'admin lists zones');
 select test.fails($$select public.admin_save_zone(null, 'west', '{"type":"Polygon","coordinates":[[[18.5,-34],[18.6,-34.1],[18.6,-34],[18.5,-34]]]}')$$,
                   'already a zone called', 'zone names are unique, ignoring case');
 select public.admin_save_zone(null, 'Spare', '{"type":"Polygon","coordinates":[[[19.5,-34],[19.6,-34.1],[19.6,-34],[19.5,-34]]]}');
-select public.admin_set_fare((select id from public.fare_zones where name = 'Spare'),
-                             (select id from public.fare_zones where name = 'West'), 9900);
 select public.admin_delete_zone((select id from public.fare_zones where name = 'Spare'));
 select test.eq((select count(*) from public.fare_zones where name = 'Spare'), 0::bigint, 'an unused zone can be deleted');
-select test.eq((select count(*) from public.fare_rules where price_cents = 9900), 0::bigint, 'its fares go with it');
 select test.eq((public.admin_zones() -> 0 ->> 'area_km2')::numeric > 10, true, 'zone area is worked out');
 
 -- ---------------------------------------------------------------- quotes
 select test.as_user('e1000000-0000-0000-0000-000000000001');
-select test.eq(public.quote_fare(-34.04, 18.60, -34.04, 18.68),
-               '{"from_zone":"West","to_zone":"East","fare_cents":4000}'::jsonb, 'quote between zones');
-select test.eq((public.quote_fare(-34.04, 18.68, -34.04, 18.60) ->> 'fare_cents')::int, 4000,
-               'the fare is the same both ways');
+-- East to West on a 9 km road: R10 + 9 × R5 = R55, the default pricing.
+select test.eq(public.quote_fare(-34.04, 18.68, -34.04, 18.60, 9000),
+               '{"from_zone":"East","to_zone":"West","distance_m":9000,"distance_source":"road","passengers":1,"time_band":null,"multiplier":1,"fare_cents":5500}'::jsonb,
+               'quote from the road distance');
+select test.eq((public.quote_fare(-34.04, 18.60, -34.04, 18.68, 9000) ->> 'fare_cents')::int, 4600,
+               'the pickup zone''s own rate applies: R10 + 9 × R4');
+select test.eq((public.quote_fare(-34.04, 18.68, -34.04, 18.60, 9050) ->> 'fare_cents')::int, 5500,
+               'fares are rounded to the nearest rand');
+select test.eq((public.quote_fare(-34.04, 18.68, -34.04, 18.60, 9000, 3) ->> 'fare_cents')::int, 7500,
+               'each extra passenger adds R10');
+select test.fails($$select public.quote_fare(-34.04, 18.68, -34.04, 18.60, 9000, 8)$$, '1 to 7 passengers',
+                  'at most 7 passengers');
+select test.eq((public.quote_fare(-34.04, 18.60, -34.04, 18.61, 1200) ->> 'fare_cents')::int, 3000,
+               'a short trip pays the zone minimum');
+select test.eq(public.quote_fare(-34.04, 18.68, -34.04, 18.60) ->> 'distance_source', 'estimate',
+               'without a road distance the fare is estimated');
+select test.eq((public.quote_fare(-34.04, 18.68, -34.04, 18.60) ->> 'distance_m')::int between 9500 and 9800, true,
+               'the estimate is the straight line (7.4 km) times 1.3');
+select test.eq(public.quote_fare(-34.04, 18.68, -34.04, 18.60, 1000) ->> 'distance_source', 'estimate',
+               'a road shorter than the straight line is not believed');
+select test.eq(public.quote_fare(-34.04, 18.68, -34.04, 18.60, 500000) ->> 'distance_source', 'estimate',
+               'an absurdly long road is not believed');
+
+-- Night and peak, checked at fixed times (Cape Town is UTC+2).
+select test.as_postgres();
+create temp table band_settings as select * from public.fare_settings;
+update band_settings set night_multiplier = 1.2, night_start_hour = 20, night_end_hour = 5, peak_multiplier = 1.1;
+select test.eq((select band from public.time_band('2026-12-02 21:30+02', (select jsonb_populate_record(null::public.fare_settings, to_jsonb(b)) from band_settings b))), 'night',
+               'half past nine at night is night');
+select test.eq((select band from public.time_band('2026-12-03 04:59+02', (select jsonb_populate_record(null::public.fare_settings, to_jsonb(b)) from band_settings b))), 'night',
+               'night runs past midnight');
+select test.eq((select band from public.time_band('2026-12-03 07:15+02', (select jsonb_populate_record(null::public.fare_settings, to_jsonb(b)) from band_settings b))), 'peak',
+               'a weekday morning is peak');
+select test.eq((select band from public.time_band('2026-12-05 07:15+02', (select jsonb_populate_record(null::public.fare_settings, to_jsonb(b)) from band_settings b))), null::text,
+               'Saturday morning is not peak');
+select test.eq((select band from public.time_band('2026-12-03 12:00+02', (select jsonb_populate_record(null::public.fare_settings, to_jsonb(b)) from band_settings b))), null::text,
+               'midday has no band');
+update band_settings set night_multiplier = 1;
+select test.eq((select band from public.time_band('2026-12-02 21:30+02', (select jsonb_populate_record(null::public.fare_settings, to_jsonb(b)) from band_settings b))), null::text,
+               'a multiplier of 1 turns the night band off');
+select test.eq(public.fare_for_distance(9000, 1000, 500, 1500, 1.2, 1000, 1), 6600, 'night adds 20%: R55 × 1.2');
+select test.eq(public.fare_for_distance(1000, 1000, 500, 2000, 1.2, 1000, 2), 3000,
+               'the minimum applies before extra passengers: R20 + R10');
+select test.as_user('e1000000-0000-0000-0000-000000000001');
 select test.fails($$select public.quote_fare(-33.92, 18.42, -34.04, 18.68)$$, 'pick up there',
                   'pickup outside every zone is refused');
 select test.fails($$select public.quote_fare(-34.04, 18.60, -33.92, 18.42)$$, 'drop off there',
                   'drop-off outside every zone is refused');
-select test.fails($$select public.quote_fare(-34.04, 18.68, -34.05, 18.70)$$, 'from East to East',
-                  'a zone pair without a fare is refused');
 select test.fails($$select public.quote_fare(-134, 18, -34, 18)$$, 'Invalid location',
                   'impossible coordinates are refused');
 
@@ -99,8 +144,14 @@ select test.eq((select count(*) from public.driver_locations), 1::bigint, 'drive
 select test.as_user('e1000000-0000-0000-0000-000000000001');
 select test.fails($$select public.request_trip(-34.04, 18.60, -34.0401, 18.6001)$$, 'too close',
                   'pickup and drop-off must be apart');
-select test.eq((public.request_trip(-34.04, 18.60, -34.04, 18.68, 'Outside the Spar') ->> 'status'),
-               'searching', 'rider books a trip');
+select test.fails($$select public.request_trip(-34.04, 18.60, -34.04, 18.68, null, null, false, 9000, 4000)$$,
+                  'fare is now R46', 'a booking at an out-of-date price is refused');
+select test.eq((public.request_trip(-34.04, 18.60, -34.04, 18.68, 'Outside the Spar', null, false, 9000, 5600, 2)
+                - array['id', 'requested_at', 'search_started_at', 'driver', 'driver_location', 'pickup', 'dropoff',
+                        'accepted_at', 'arrived_at', 'started_at', 'completed_at', 'cancelled_at', 'cancel_reason',
+                        'cancelled_by_rider', 'paid_by', 'dropoff_note', 'needs_card', 'pickup_note']),
+               '{"status":"searching","fare_cents":5600,"distance_m":9000,"passengers":2,"time_band":null,"from_zone":"West","to_zone":"East"}'::jsonb,
+               'rider books at the quoted price, which is kept on the trip');
 select test.fails($$select public.request_trip(-34.04, 18.60, -34.04, 18.68)$$, 'already have a trip',
                   'one active trip per rider');
 select test.eq((select count(*) from public.trip_offers), 0::bigint, 'riders cannot see offers');
