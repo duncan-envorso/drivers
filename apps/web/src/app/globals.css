@@ -128,3 +128,17 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); fon
 
 .login { max-width: 380px; margin: 12vh auto; padding: 0 16px; }
 .login form { display: flex; flex-direction: column; gap: 12px; }
+
+/* Fare zone editor */
+.zone-editor { display: flex; flex-direction: column; gap: 12px; }
+.zone-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.zone-map { height: 440px; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+@media (max-width: 720px) { .zone-map { height: 320px; } }
+.zone-tools { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.zone-form { display: flex; gap: 16px; align-items: flex-end; flex-wrap: wrap; }
+.zone-form .field { min-width: 220px; }
+.zone-corner {
+  width: 14px; height: 14px; border-radius: 50%; background: #fff; border: 3px solid #0f6e5c;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4); cursor: grab;
+}
+button:disabled { opacity: 0.5; cursor: default; }

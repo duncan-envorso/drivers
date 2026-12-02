@@ -58,8 +58,3 @@ export function formatTime(iso: string | null): string {
     minute: '2-digit',
   });
 }
-
-/** Opens the shape on geojson.io, a free map editor, to view or redraw it. */
-export function geojsonIoLink(geojson: unknown): string {
-  return `https://geojson.io/#data=data:application/json,${encodeURIComponent(JSON.stringify(geojson))}`;
-}
