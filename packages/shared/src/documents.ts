@@ -136,3 +136,20 @@ export const COMPLIANCE_MESSAGES: Record<ComplianceStatus, string> = {
   pending_review: 'Thanks! We are checking your documents. This usually takes a day.',
   approved: 'You are approved to drive.',
 };
+
+/**
+ * Reads a date typed by a driver: 31/01/2027, 31-01-2027, 31.01.2027 or
+ * 2027-01-31. Returns ISO YYYY-MM-DD, or null if it isn't a real date.
+ */
+export function parseTypedDate(input: string): string | null {
+  const s = input.trim();
+  let y: number, m: number, d: number;
+  let match = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (match) [y, m, d] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  else if ((match = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/)))
+    [d, m, y] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  else return null;
+  const date = new Date(Date.UTC(y, m - 1, d));
+  if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) return null;
+  return date.toISOString().slice(0, 10);
+}

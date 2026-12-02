@@ -6,6 +6,7 @@ import {
   extractCode,
   generateCode,
   normalisePhone,
+  parseTypedDate,
   phoneFromWhatsApp,
   whatsAppLink,
   type DriverDocument,
@@ -127,4 +128,13 @@ it('daysUntil counts calendar days', () => {
   expect(daysUntil('2026-12-03', today)).toBe(1);
   expect(daysUntil('2026-12-02', today)).toBe(0);
   expect(daysUntil('2026-11-30', today)).toBe(-2);
+});
+
+it('parseTypedDate reads SA and ISO dates', () => {
+  expect(parseTypedDate('31/01/2027')).toBe('2027-01-31');
+  expect(parseTypedDate('1.2.2027')).toBe('2027-02-01');
+  expect(parseTypedDate('2027-01-31')).toBe('2027-01-31');
+  expect(parseTypedDate('31/02/2027')).toBeNull();
+  expect(parseTypedDate('01/31/2027')).toBeNull();
+  expect(parseTypedDate('soon')).toBeNull();
 });
