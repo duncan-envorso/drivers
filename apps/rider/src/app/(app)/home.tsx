@@ -3,11 +3,16 @@ import {
   formatDistance,
   formatRand,
   isActiveTrip,
+  nameList,
+  parseShareCode,
   roadDistanceMetres,
+  savingPercent,
   type FareQuote,
   type LatLng,
   type Place,
   type PlaceSuggestion,
+  type SharedQuote,
+  type SharedRideInvite,
 } from '@drivers/shared';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
@@ -43,13 +48,28 @@ import { useAuth } from '@/lib/auth';
 import { useCopy, useErrorText } from '@/lib/copy';
 import { loadRecentPlaces, loadSavedPlaces, rememberPlace, resolvePlace, savePlace, type SavedPlaces } from '@/lib/places';
 import { supabase } from '@/lib/supabase';
-import { TripError, activeAreaNames, currentTrip, loadName, quoteFare, requestTrip, saveName } from '@/lib/trips';
+import {
+  TripError,
+  activeAreaNames,
+  currentTrip,
+  loadName,
+  quoteSharedRide,
+  requestSharedTrip,
+  requestTrip,
+  saveName,
+  sharedRideByCode,
+} from '@/lib/trips';
 
 type End = 'pickup' | 'dropoff';
+/** Alone, with strangers going the same way, or starting a ride for friends. */
+type ShareChoice = 'solo' | 'open' | 'group';
 const MAP_KEY = 'show-map';
 
 /** Rough minutes for a road distance, for "about 9 min". */
 const minutesFor = (metres: number) => Math.max(1, Math.round(metres / 500));
+
+/** "2 min" or "90 s" for the wait before an open ride goes solo. */
+const waitText = (seconds: number) => (seconds >= 60 ? `${Math.round(seconds / 60)} min` : `${seconds} s`);
 
 export default function Home() {
   const c = useCopy();
@@ -83,6 +103,12 @@ export default function Home() {
   const [roadM, setRoadM] = useState<number | null | undefined>(undefined);
   const [requote, setRequote] = useState(0);
   const [quote, setQuote] = useState<FareQuote | null>(null);
+  // Sharing: the options from the last quote, what the rider chose, and a
+  // friend's ride they're joining with a code.
+  const [sharing, setSharing] = useState<SharedQuote | null>(null);
+  const [shareChoice, setShareChoice] = useState<ShareChoice>('solo');
+  const [invite, setInvite] = useState<SharedRideInvite | null>(null);
+  const [codeOpen, setCodeOpen] = useState(false);
   const [quoteError, setQuoteError] = useState<unknown>(null);
   const [areas, setAreas] = useState<string[]>([]);
   const [locationError, setLocationError] = useState<string | null>(null);
@@ -155,18 +181,45 @@ export default function Home() {
     };
   }, [pickup, dropoff]);
 
+  // One call gives the solo price and the sharing options.
   useEffect(() => {
     setQuote(null);
+    setSharing(null);
     setQuoteError(null);
     if (!pickup || !dropoff || roadM === undefined) return;
     let stale = false;
-    quoteFare(pickup, dropoff, roadM, passengers)
-      .then((q) => !stale && setQuote(q))
+    quoteSharedRide(pickup, dropoff, roadM, passengers, invite?.ride_id ?? null)
+      .then((q) => {
+        if (stale) return;
+        setQuote(q.solo);
+        setSharing(q);
+      })
       .catch((e) => !stale && setQuoteError(e ?? new Error('quote failed')));
     return () => {
       stale = true;
     };
-  }, [pickup, dropoff, roadM, passengers, requote]);
+  }, [pickup, dropoff, roadM, passengers, invite, requote]);
+
+  /** Joins a friend's ride: their pickup, then where this rider is going. */
+  function startJoining(ride: SharedRideInvite) {
+    setCodeOpen(false);
+    setInvite(ride);
+    setPickup(ride.pickup);
+    setPickupLabel(ride.pickup_note ?? ride.from_zone);
+    setLocationError(null);
+    setDropoff(null);
+    setDropoffLabel(null);
+    openSearch('dropoff');
+  }
+
+  function stopJoining() {
+    setInvite(null);
+    setConfirming(false);
+    if (me) {
+      setPickup(me);
+      setPickupLabel(null);
+    }
+  }
 
   const outsideHint =
     quoteError instanceof TripError && quoteError.hint?.startsWith('outside_area') ? quoteError.hint : null;
@@ -197,6 +250,7 @@ export default function Home() {
     (p: LatLng) => {
       setSearching(false);
       if (setting === 'pickup') {
+        if (invite) return;
         setPickup(p);
         setPickupLabel(c.pinOnMap);
         setLocationError(null);
@@ -211,6 +265,8 @@ export default function Home() {
   );
 
   function openSearch(which: End) {
+    // Friends are picked up together: the pickup is the ride's.
+    if (which === 'pickup' && invite) return;
     setSetting(which);
     setSearching(true);
   }
@@ -269,8 +325,24 @@ export default function Home() {
   const markers = useMemo(() => ({ pickup, dropoff, me }), [pickup, dropoff, me]);
   const pickupText = pickup ? (pickupLabel ?? c.yourLocation) : null;
 
+  // What booking now would do, and at what price.
+  // Too many people to share (only possible when not joining) hides the choice.
+  const tooManyToShare = !invite && sharing?.reason === 'full';
+  const shareOn = !!sharing && sharing.reason !== 'off' && !tooManyToShare;
+  const plan = ((): { mode: 'solo' | 'open' | 'group' | 'join'; fareCents: number; rideId: string | null } => {
+    const solo = quote?.fare_cents ?? 0;
+    if (invite) return { mode: 'join', fareCents: sharing?.share?.fare_cents ?? solo, rideId: invite.ride_id };
+    if (!shareOn || shareChoice === 'solo') return { mode: 'solo', fareCents: solo, rideId: null };
+    if (shareChoice === 'group') return { mode: 'group', fareCents: solo, rideId: null };
+    // Strangers: join the ride shown, or start one at the solo price.
+    return sharing?.share
+      ? { mode: 'open', fareCents: sharing.share.fare_cents, rideId: sharing.share.ride_id }
+      : { mode: 'open', fareCents: solo, rideId: null };
+  })();
+  const joinBlocked = !!invite && !!sharing && !sharing.share;
+
   async function book() {
-    if (!pickup || !dropoff || !quote) return;
+    if (!pickup || !dropoff || !quote || joinBlocked) return;
     setBusy(true);
     setError(null);
     try {
@@ -282,7 +354,7 @@ export default function Home() {
         await saveName(userId, nameInput);
         setName(nameInput.trim());
       }
-      const trip = await requestTrip({
+      const base = {
         pickup,
         dropoff,
         pickupNote,
@@ -290,13 +362,18 @@ export default function Home() {
         needsCard,
         roadDistanceM: roadM ?? null,
         passengers,
-        quotedFareCents: quote.fare_cents,
-      });
+      };
+      const trip =
+        plan.mode === 'solo'
+          ? await requestTrip({ ...base, quotedFareCents: plan.fareCents })
+          : await requestSharedTrip({ ...base, quotedFareCents: plan.fareCents, mode: plan.mode, rideId: plan.rideId });
+      setInvite(null);
       router.replace({ pathname: '/trip/[id]', params: { id: trip.id } });
     } catch (e) {
       setError(errorText(e));
-      // The price moved (e.g. the night rate started): show the new one.
-      if (e instanceof TripError && e.hint === 'fare_changed') setRequote((n) => n + 1);
+      // The price moved (e.g. the night rate started) or the shared ride
+      // changed: show the new one.
+      if (e instanceof TripError && (e.hint === 'fare_changed' || e.hint?.startsWith('share_'))) setRequote((n) => n + 1);
     } finally {
       setBusy(false);
     }
@@ -343,7 +420,16 @@ export default function Home() {
   // Check your ride
   // ---------------------------------------------------------------------------
   if (confirming && pickup && dropoff) {
-    const fare = quote ? formatRand(quote.fare_cents) : null;
+    const fare = quote ? formatRand(plan.fareCents) : null;
+    const cheaper = !!quote && plan.fareCents < quote.fare_cents;
+    const others = (sharing?.share?.riders ?? invite?.riders ?? []).map((r) => r.first_name);
+    const shareNote = !sharing
+      ? null
+      : shareChoice === 'group'
+        ? c.shareFriendsNote
+        : sharing.share
+          ? c.shareMatched(nameList(others, c.and), savingPercent(sharing.share.fare_cents, quote?.fare_cents))
+          : c.shareNobodyYet(waitText(sharing.wait_seconds), formatRand(quote?.fare_cents ?? 0));
     return (
       <Screen bg={colors.chalk}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
@@ -363,11 +449,12 @@ export default function Home() {
               <>
                 <View style={styles.fareRow}>
                   <View>
-                    <Label>{c.yourFare}</Label>
+                    <Label>{cheaper ? c.yourShare : c.yourFare}</Label>
                     <Big size={72}>{fare}</Big>
                   </View>
                   <Badge tone="ok">{c.fixedPrice}</Badge>
                 </View>
+                {cheaper && quote && <Body bold>{c.insteadOf(formatRand(quote.fare_cents))}</Body>}
                 <Body color={colors.ink2}>
                   {c.wontChange}
                   {quote.time_band === 'night' ? ` ${c.nightRate}` : quote.time_band === 'peak' ? ` ${c.busyRate}` : ''}
@@ -399,6 +486,36 @@ export default function Home() {
                 moreLabel={c.more}
               />
             </View>
+
+            {invite ? (
+              <Card tint={colors.sand} style={{ gap: 8 }}>
+                <Heading size={18}>{c.joining(nameList(invite.riders.map((r) => r.first_name), c.and))}</Heading>
+                {sharing && !sharing.share ? (
+                  <ErrorText>{sharing.reason === 'full' ? c.shareFull : c.shareTooFar}</ErrorText>
+                ) : (
+                  <Body color={colors.ink2}>{c.priceOnlyDrops}</Body>
+                )}
+                <Button title={c.dontJoin} variant="quiet" size="medium" onPress={stopJoining} />
+              </Card>
+            ) : shareOn ? (
+              <View style={{ gap: 10 }}>
+                <Body bold>{c.shareTitle}</Body>
+                <View style={{ gap: 8 }} accessibilityRole="radiogroup">
+                  <Choice label={c.rideAlone} icon="car" selected={shareChoice === 'solo'} onPress={() => setShareChoice('solo')} />
+                  <Choice label={c.shareStrangers} icon="people" selected={shareChoice === 'open'} onPress={() => setShareChoice('open')} />
+                  <Choice label={c.shareFriends} icon="share" selected={shareChoice === 'group'} onPress={() => setShareChoice('group')} />
+                </View>
+                {shareChoice !== 'solo' && shareNote && (
+                  <Body muted size={14}>
+                    {shareNote}
+                  </Body>
+                )}
+              </View>
+            ) : tooManyToShare && sharing ? (
+              <Body muted size={14}>
+                {c.shareTooMany(sharing.max_seats - 1)}
+              </Body>
+            ) : null}
 
             <View style={{ gap: 10 }}>
               <Body bold>{c.payWith}</Body>
@@ -432,11 +549,11 @@ export default function Home() {
           </ScrollView>
           <View style={styles.footer}>
             <Button
-              title={c.requestRide}
+              title={invite ? c.joinRide : c.requestRide}
               right={fare ? `${fare} · ${needsCard ? c.cardLower : c.cashLower}` : undefined}
               onPress={book}
               loading={busy}
-              disabled={!quote}
+              disabled={!quote || joinBlocked}
             />
           </View>
         </KeyboardAvoidingView>
@@ -504,6 +621,23 @@ export default function Home() {
             </Text>
           </Pressable>
         </View>
+
+        {invite ? (
+          <Notice tone="highlight" icon="people" border>
+            <Body bold>{c.joining(nameList(invite.riders.map((r) => r.first_name), c.and))}</Body>
+            <Text style={styles.link} onPress={stopJoining} accessibilityRole="button">
+              {c.dontJoin}
+            </Text>
+          </Notice>
+        ) : (
+          <Pressable accessibilityRole="button" onPress={() => setCodeOpen(true)} style={styles.infoRow}>
+            <Icon name="people" size={22} color={colors.atlantic} strokeWidth={2.2} />
+            <Body bold size={15} style={{ flex: 1 }}>
+              {c.haveCode}
+            </Body>
+            <Icon name="chevron" size={22} color={colors.stone} />
+          </Pressable>
+        )}
 
         {locationError && (
           <Notice tone="warn" icon="locate">
@@ -599,7 +733,64 @@ export default function Home() {
       </ScrollView>
 
       <Settings open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <JoinWithCode open={codeOpen} onClose={() => setCodeOpen(false)} onFound={startJoining} />
     </Screen>
+  );
+}
+
+/** Asks for a friend's 4-digit ride code and finds their ride. */
+function JoinWithCode({
+  open,
+  onClose,
+  onFound,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onFound: (ride: SharedRideInvite) => void;
+}) {
+  const c = useCopy();
+  const errorText = useErrorText();
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const valid = parseShareCode(code);
+
+  async function find() {
+    if (!valid) return;
+    setBusy(true);
+    setError(null);
+    try {
+      onFound(await sharedRideByCode(valid));
+      setCode('');
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal transparent visible={open} animationType="fade" onRequestClose={onClose}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+        <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel={c.close}>
+          <Pressable style={styles.sheet} onPress={() => {}}>
+            <Heading size={22}>{c.joinCodeTitle}</Heading>
+            <Body color={colors.ink2}>{c.joinCodeBody}</Body>
+            <Field
+              label={c.joinCodeLabel}
+              value={code}
+              onChangeText={(t) => setCode(t.replace(/\D/g, '').slice(0, 4))}
+              keyboardType="number-pad"
+              maxLength={4}
+              autoFocus
+            />
+            <ErrorText>{error}</ErrorText>
+            <Button title={c.findRide} onPress={find} loading={busy} disabled={!valid} />
+            <Button title={c.close} variant="quiet" onPress={onClose} />
+          </Pressable>
+        </Pressable>
+      </KeyboardAvoidingView>
+    </Modal>
   );
 }
 

@@ -4,6 +4,9 @@ import {
   type DriverPosition,
   type FareQuote,
   type LatLng,
+  type SharedQuote,
+  type SharedRideInvite,
+  type ShareMode,
   type Trip,
 } from '@drivers/shared';
 import type { RealtimeChannel } from '@supabase/supabase-js';
@@ -77,6 +80,80 @@ export async function requestTrip(input: {
     p_quoted_fare_cents: input.quotedFareCents,
     p_passengers: input.passengers,
   });
+  if (error) fail(error);
+  return data as Trip;
+}
+
+/**
+ * The solo price and the sharing options in one: who the rider could share
+ * with and their share, or why not. With rideId, the friend's ride they have
+ * the code for.
+ */
+export async function quoteSharedRide(
+  pickup: LatLng,
+  dropoff: LatLng,
+  roadDistanceM: number | null,
+  passengers: number,
+  rideId: string | null,
+): Promise<SharedQuote> {
+  const { data, error } = await supabase.rpc('quote_shared_ride', {
+    p_pickup_lat: pickup.lat,
+    p_pickup_lng: pickup.lng,
+    p_dropoff_lat: dropoff.lat,
+    p_dropoff_lng: dropoff.lng,
+    p_road_distance_m: roadDistanceM,
+    p_passengers: passengers,
+    p_ride_id: rideId,
+  });
+  if (error) fail(error);
+  return data as SharedQuote;
+}
+
+/** A friend's shared ride by its 4-digit code. */
+export async function sharedRideByCode(code: string): Promise<SharedRideInvite> {
+  const { data, error } = await supabase.rpc('shared_ride_by_code', { p_code: code });
+  if (error) fail(error);
+  return data as SharedRideInvite;
+}
+
+/**
+ * Books a shared ride. mode 'group' starts one friends join with a code;
+ * 'open' shares with strangers (joining rideId, the ride the rider was shown,
+ * or starting a new one); 'join' joins rideId with a code.
+ */
+export async function requestSharedTrip(input: {
+  pickup: LatLng;
+  dropoff: LatLng;
+  pickupNote: string;
+  dropoffNote: string;
+  needsCard: boolean;
+  roadDistanceM: number | null;
+  passengers: number;
+  quotedFareCents: number;
+  mode: ShareMode;
+  rideId: string | null;
+}): Promise<Trip> {
+  const { data, error } = await supabase.rpc('request_shared_trip', {
+    p_pickup_lat: input.pickup.lat,
+    p_pickup_lng: input.pickup.lng,
+    p_dropoff_lat: input.dropoff.lat,
+    p_dropoff_lng: input.dropoff.lng,
+    p_pickup_note: input.pickupNote,
+    p_dropoff_note: input.dropoffNote,
+    p_needs_card: input.needsCard,
+    p_road_distance_m: input.roadDistanceM,
+    p_quoted_fare_cents: input.quotedFareCents,
+    p_passengers: input.passengers,
+    p_mode: input.mode,
+    p_ride_id: input.rideId,
+  });
+  if (error) fail(error);
+  return data as Trip;
+}
+
+/** The rider who started a shared ride stops waiting for others. */
+export async function startSharedSearch(tripId: string): Promise<Trip> {
+  const { data, error } = await supabase.rpc('start_shared_search', { p_trip_id: tripId });
   if (error) fail(error);
   return data as Trip;
 }
@@ -159,6 +236,8 @@ export function useTrip(tripId: string | null) {
       channel = supabase
         .channel(`trip:${tripId}`, { config: { private: true } })
         .on('broadcast', { event: 'status' }, () => refresh())
+        // Someone joined or left a shared ride.
+        .on('broadcast', { event: 'shared' }, () => refresh())
         .on('broadcast', { event: 'location' }, ({ payload }) => {
           const p = payload as DriverPosition;
           latestBroadcast.current = new Date(p.at).getTime();

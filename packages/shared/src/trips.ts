@@ -69,6 +69,131 @@ export interface Trip {
   driver_location?: DriverPosition | null;
   /** Driver view only. */
   rider?: { first_name: string } | null;
+  /**
+   * Only on a shared ride. Riders get RiderShare, drivers DriverShare (see
+   * isDriverShare).
+   */
+  shared?: RiderShare | DriverShare | null;
+}
+
+// ---------------------------------------------------------------------------
+// Shared rides. The rules are in the shared_rides migration; the split is
+// mirrored in pricing.ts.
+// ---------------------------------------------------------------------------
+
+/** group: friends join with a code. open: strangers going the same way are matched. */
+export type ShareKind = 'group' | 'open';
+/** How a rider books a shared ride: start a group, share with strangers, or join with a code. */
+export type ShareMode = 'group' | 'open' | 'join';
+export type SharedRideStatus = 'gathering' | 'dispatching' | 'matched' | 'closed';
+
+/** Strangers count as "at the same pickup" within this distance. */
+export const SHARE_PICKUP_METRES = 250;
+/** The longest a group ride waits for friends before asking a driver. */
+export const SHARE_GROUP_MINUTES = 10;
+
+export interface SharedRider {
+  first_name: string;
+  passengers: number;
+  /** Rider view: this is you. */
+  me?: boolean;
+}
+
+/** A shared ride as a rider sees it: who else is in it, first names only. */
+export interface RiderShare {
+  ride_id: string;
+  kind: ShareKind;
+  code: string;
+  status: SharedRideStatus;
+  /** When the wait for others ends and a driver is asked. */
+  dispatch_at: string;
+  is_lead: boolean;
+  /** What this rider would have paid alone. */
+  solo_fare_cents: number | null;
+  /** This rider's place in the drop-off order, from 1. */
+  stop: number | null;
+  stops: number;
+  max_seats: number;
+  seats_left: number;
+  riders: SharedRider[];
+}
+
+/** One rider's drop-off, as the driver sees it. */
+export interface DriverShareStop {
+  trip_id: string;
+  first_name: string;
+  status: TripStatus;
+  passengers: number;
+  fare_cents: number;
+  needs_card: boolean;
+  paid_by: PaymentMethod | null;
+  dropoff: LatLng;
+  dropoff_note: string | null;
+  pickup_note: string | null;
+  to_zone: string;
+  stop: number | null;
+}
+
+/** A shared ride as the driver sees it: every stop, in order, and the total. */
+export interface DriverShare {
+  ride_id: string;
+  kind: ShareKind;
+  total_cents: number;
+  riders: DriverShareStop[];
+}
+
+export const isDriverShare = (s: Trip['shared']): s is DriverShare => !!s && 'total_cents' in s;
+export const isRiderShare = (s: Trip['shared']): s is RiderShare => !!s && 'code' in s;
+
+/** Why a rider can't share: nobody to share with yet, sharing is off, no room, or their stop is too far off the route. */
+export type ShareUnavailable = 'none' | 'off' | 'full' | 'too_far' | 'already_in';
+
+/** quote_shared_ride(): the solo price and, when there is one, a ride to share. */
+export interface SharedQuote {
+  solo: FareQuote;
+  /** How long a new open ride waits for others before it goes solo. */
+  wait_seconds: number;
+  max_seats: number;
+  reason: ShareUnavailable | null;
+  share: {
+    ride_id: string;
+    kind: ShareKind;
+    fare_cents: number;
+    pickup: LatLng;
+    pickup_note: string | null;
+    riders: SharedRider[];
+    seats_left: number;
+  } | null;
+}
+
+/** shared_ride_by_code(): a friend's ride. */
+export interface SharedRideInvite {
+  ride_id: string;
+  kind: ShareKind;
+  code: string;
+  pickup: LatLng;
+  pickup_note: string | null;
+  from_zone: string;
+  riders: SharedRider[];
+  seats_left: number;
+}
+
+/** "Thandi", "Thandi and Sam", "Thandi, Sam and Carmen". */
+export function nameList(names: string[], and = 'and'): string {
+  if (names.length <= 1) return names[0] ?? '';
+  return `${names.slice(0, -1).join(', ')} ${and} ${names[names.length - 1]}`;
+}
+
+/** A 4-digit share code from whatever the rider typed ("join 12 34" is 1234), or null. */
+export function parseShareCode(text: string): string | null {
+  const digits = text.replace(/\D/g, '');
+  return digits.length === 4 ? digits : null;
+}
+
+/** Whole percent saved against riding alone, e.g. 35. */
+export function savingPercent(shareCents: number, soloCents: number | null | undefined): number {
+  if (!soloCents || shareCents >= soloCents) return 0;
+  return Math.round((1 - shareCents / soloCents) * 100);
 }
 
 export interface Offer {
@@ -220,4 +345,9 @@ export const TRIP_ERROR_MESSAGES: Record<string, string> = {
   passengers: 'A ride takes 1 to 7 passengers.',
   active_trip: 'You already have a trip booked.',
   offline: 'Go online first.',
+  share_gone: 'That shared ride has already left. Check the price and book again.',
+  share_too_far: 'Your stop is too far off this ride’s route to share. Book your own ride.',
+  share_full: 'That shared ride is full.',
+  share_off: 'Shared rides are switched off right now. You can still ride alone.',
+  share_code: 'No ride is waiting with that code. Check the 4 numbers with your friend.',
 };

@@ -426,7 +426,9 @@ begin
                   'first_name', public.first_name_of(m.rider_id), 'passengers', m.passengers,
                   'me', m.id = p_trip.id) order by m.requested_at, m.id), '[]'::jsonb)
                from public.share_members(v_ride.id) m),
-    'stops', (select count(*) from public.share_members(v_ride.id)));
+    -- Everyone dropped off or still to be, for "drop-off 2 of 3".
+    'stops', (select count(*) from public.trips
+               where shared_ride_id = v_ride.id and status not in ('cancelled', 'no_drivers')));
 end;
 $$;
 

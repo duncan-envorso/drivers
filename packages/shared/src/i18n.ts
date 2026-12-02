@@ -41,6 +41,11 @@ const TRIP_ERRORS_AF: Record<string, string> = {
   passengers: 'ʼn Rit vat 1 tot 7 mense.',
   active_trip: 'Jy het klaar ʼn rit bespreek.',
   offline: 'Gaan eers aanlyn.',
+  share_gone: 'Daai gedeelde rit is al weg. Kyk na die prys en bespreek weer.',
+  share_too_far: 'Jou stop is te ver van dié rit se roete af om te deel. Bespreek jou eie rit.',
+  share_full: 'Daai gedeelde rit is vol.',
+  share_off: 'Gedeelde ritte is nou af. Jy kan nog alleen ry.',
+  share_code: 'Geen rit wag met daai kode nie. Kyk weer na die 4 syfers by jou vriend.',
 };
 
 const COMPLIANCE_AF: Record<ComplianceStatus, string> = {

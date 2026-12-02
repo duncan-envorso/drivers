@@ -1,4 +1,4 @@
-import { driverStatusText, formatRand, type PaymentMethod } from '@drivers/shared';
+import { driverStatusText, formatRand, isDriverShare, nameList, type DriverShareStop, type PaymentMethod } from '@drivers/shared';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { Alert, ScrollView, StyleSheet, View } from 'react-native';
@@ -61,12 +61,28 @@ export default function TripScreen() {
     );
   }
 
+  const share = isDriverShare(trip.shared) ? trip.shared : null;
+  // On a shared ride: everyone still to drop off, in order.
+  const aboard = share ? share.riders.filter((r) => ['accepted', 'arrived', 'in_progress'].includes(r.status)) : [];
+  const stops = share ? share.riders.filter((r) => r.status !== 'cancelled') : [];
   const rider = trip.rider?.first_name ?? c.rider;
   const fare = formatRand(trip.fare_cents);
   const method = trip.needs_card ? c.methodCard : c.methodCashOrCard;
   const riding = trip.status === 'in_progress';
   const target = riding ? trip.dropoff : trip.pickup;
   const complete = (paidBy: PaymentMethod) => run(paidBy, () => advance('completed', paidBy));
+
+  /** One rider of a shared ride didn't come; the others still ride. */
+  function confirmNoShow(r: DriverShareStop) {
+    Alert.alert(c.noShowAskName(r.first_name), c.noShowBodyShared(r.first_name), [
+      { text: c.keepTrip, style: 'cancel' },
+      {
+        text: c.cancelNoShow,
+        style: 'destructive',
+        onPress: () => run(`noshow:${r.trip_id}`, () => cancel(c.noShowReason, r.trip_id)),
+      },
+    ]);
+  }
 
   function confirmCancel() {
     const noShow = trip!.status === 'arrived';
@@ -87,7 +103,10 @@ export default function TripScreen() {
         <Hero bg={colors.yellow} style={styles.yellowHead}>
           <View style={styles.between}>
             <Body bold size={15} style={{ flex: 1 }}>
-              {driverStatusText(trip.status, lang)} · {trip.to_zone}
+              {stops.length > 1
+                ? c.dropoffOf(stops.findIndex((r) => r.trip_id === trip.id) + 1, stops.length)
+                : driverStatusText(trip.status, lang)}{' '}
+              · {trip.to_zone}
             </Body>
             <SosButton />
           </View>
@@ -99,6 +118,18 @@ export default function TripScreen() {
         </Hero>
         <ScrollView contentContainerStyle={styles.page}>
           {!!trip.dropoff_note && <Notice tone="neutral" icon="pin">{c.noteFrom(rider, trip.dropoff_note)}</Notice>}
+          {aboard.length > 1 && (
+            <Card tint={colors.sand} style={{ gap: 6 }}>
+              <Label>{c.stillToDrop}</Label>
+              {aboard
+                .filter((r) => r.trip_id !== trip.id)
+                .map((r) => (
+                  <Body key={r.trip_id}>
+                    {r.first_name} · {r.dropoff_note || r.to_zone} · {formatRand(r.fare_cents)}
+                  </Body>
+                ))}
+            </Card>
+          )}
           <View style={styles.pair}>
             <Button title={c.googleMaps} icon="directions" variant="outline" size="medium" onPress={() => openDirections(target, 'google')} style={{ flex: 1 }} />
             <Button title={c.waze} icon="directions" variant="outline" size="medium" onPress={() => openDirections(target, 'waze')} style={{ flex: 1 }} />
@@ -124,6 +155,7 @@ export default function TripScreen() {
 
   // ---------------------------------------------------------------- pickup
   const atPickup = trip.status === 'arrived';
+  const atPickupShared = atPickup && !!share;
   return (
     <Screen bg={colors.chalk}>
       <View style={styles.header}>
@@ -133,15 +165,59 @@ export default function TripScreen() {
         <SosButton />
       </View>
       <ScrollView contentContainerStyle={styles.page}>
-        <View style={styles.inline}>
-          <Avatar name={rider} size={60} bg={colors.yellow} />
-          <View style={{ flex: 1 }}>
-            <Display size={28}>{rider}</Display>
-            <Body muted size={15}>
-              {c.riderPays(fare, method, trip.to_zone)}
-            </Body>
+        {share ? (
+          <>
+            <View>
+              <Badge tone="ok" icon="people">
+                {c.sharedRide}
+              </Badge>
+              <Display size={26}>{c.pickUpNames(nameList(aboard.map((r) => r.first_name), c.and))}</Display>
+              <Body muted size={15}>
+                {c.totalFromAll(formatRand(aboard.reduce((sum, r) => sum + r.fare_cents, 0)))}
+              </Body>
+            </View>
+            <Card style={{ gap: 10 }}>
+              <Label>{c.dropOrder}</Label>
+              {aboard.map((r, i) => (
+                <View key={r.trip_id} style={styles.stopRow}>
+                  <Body bold style={{ width: 24 }}>
+                    {c.stopN(i + 1)}
+                  </Body>
+                  <View style={{ flex: 1 }}>
+                    <Body bold>
+                      {r.first_name}
+                      {r.passengers > 1 ? ` · ${c.people(r.passengers)}` : ''} · {formatRand(r.fare_cents)}
+                      {r.needs_card ? ` ${c.methodCard}` : ''}
+                    </Body>
+                    <Body muted size={14}>
+                      {r.dropoff_note || r.to_zone}
+                    </Body>
+                  </View>
+                  {atPickupShared && aboard.length > 1 && (
+                    <Button
+                      title={c.riderNotHere(r.first_name)}
+                      variant="quiet"
+                      size="medium"
+                      onPress={() => confirmNoShow(r)}
+                      loading={busy === `noshow:${r.trip_id}`}
+                      disabled={!!busy}
+                    />
+                  )}
+                </View>
+              ))}
+            </Card>
+          </>
+        ) : (
+          <View style={styles.inline}>
+            <Avatar name={rider} size={60} bg={colors.yellow} />
+            <View style={{ flex: 1 }}>
+              <Display size={28}>{rider}</Display>
+              <Body muted size={15}>
+                {c.riderPays(fare, method, trip.to_zone)}
+              </Body>
+            </View>
           </View>
-        </View>
+        )}
 
         <Card tint={colors.sand} style={{ gap: 6 }}>
           <Label>{c.pickupPoint}</Label>
@@ -159,7 +235,7 @@ export default function TripScreen() {
 
         {atPickup && (
           <Card border="strong">
-            <Body size={16}>{c.waitingFor(rider)}</Body>
+            <Body size={16}>{share ? c.waitingForAll : c.waitingFor(rider)}</Body>
           </Card>
         )}
         {!live && <Badge tone="warn">{c.weakConnection}</Badge>}
@@ -167,7 +243,12 @@ export default function TripScreen() {
       </ScrollView>
       <View style={styles.footer}>
         {atPickup ? (
-          <Button title={c.startTrip(rider)} variant="dark" onPress={() => run('start', () => advance('in_progress'))} loading={busy === 'start'} />
+          <Button
+            title={share ? c.startShared : c.startTrip(rider)}
+            variant="dark"
+            onPress={() => run('start', () => advance('in_progress'))}
+            loading={busy === 'start'}
+          />
         ) : (
           <Button title={c.arrived} onPress={() => run('arrived', () => advance('arrived'))} loading={busy === 'arrived'} />
         )}
@@ -194,4 +275,5 @@ const styles = StyleSheet.create({
   inline: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   between: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   pair: { flexDirection: 'row', gap: 10 },
+  stopRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
 });

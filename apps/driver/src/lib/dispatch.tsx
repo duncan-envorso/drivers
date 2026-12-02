@@ -1,5 +1,7 @@
 import {
   TRIP_ERROR_MESSAGES,
+  isActiveTrip,
+  isDriverShare,
   locationPolicy,
   shouldBroadcast,
   type DriverCurrent,
@@ -31,7 +33,8 @@ import { supabase } from './supabase';
  *   trip), which is how dispatch finds the nearest driver;
  * - listens on the driver's own Realtime channel for new offers;
  * - on a trip, broadcasts the position on the trip's channel so the rider
- *   sees the car move, as often as locationPolicy() allows.
+ *   sees the car move, as often as locationPolicy() allows. On a shared ride
+ *   that's every rider's trip channel.
  *
  * Location only updates while the app is open. Tracking with the screen off
  * needs a development build with background location, which can come later.
@@ -48,8 +51,9 @@ interface DispatchState {
   live: boolean;
   refresh: () => Promise<void>;
   respond: (offerId: string, accept: boolean) => Promise<void>;
-  advance: (to: TripStatus, paidBy?: PaymentMethod) => Promise<void>;
-  cancel: (reason?: string) => Promise<void>;
+  /** Moves the current trip on, or one rider's trip on a shared ride. */
+  advance: (to: TripStatus, paidBy?: PaymentMethod, tripId?: string) => Promise<void>;
+  cancel: (reason?: string, tripId?: string) => Promise<void>;
   /** The home screen tells the provider whether the driver is online. */
   setOnline: (online: boolean) => void;
 }
@@ -78,11 +82,21 @@ export function DispatchProvider({ children }: { children: ReactNode }) {
   const position = useRef<(LatLng & { heading: number | null; accuracy: number | null }) | null>(null);
   const lastStored = useRef(0);
   const lastBroadcast = useRef<{ at: number; position: LatLng } | null>(null);
-  const tripChannel = useRef<RealtimeChannel | null>(null);
+  const tripChannels = useRef<RealtimeChannel[]>([]);
   const lastOfferId = useRef<string | null>(null);
 
   const tripId = current?.trip?.id ?? null;
   const tripStatus = current?.trip?.status ?? null;
+  // Every rider still in the car or waiting, for a shared ride; else just this trip.
+  const shared = current?.trip?.shared;
+  const channelKey = tripId
+    ? (isDriverShare(shared)
+        ? shared.riders.filter((r) => isActiveTrip(r.status)).map((r) => r.trip_id)
+        : [tripId]
+      )
+        .sort()
+        .join(',')
+    : '';
 
   const apply = useCallback((next: DriverCurrent) => {
     if (next.offer && next.offer.id !== lastOfferId.current) {
@@ -140,13 +154,15 @@ export function DispatchProvider({ children }: { children: ReactNode }) {
       const now = Date.now();
       const policy = locationPolicy(tripStatus);
 
-      if (tripChannel.current && shouldBroadcast(policy, lastBroadcast.current, now, pos)) {
+      if (tripChannels.current.length > 0 && shouldBroadcast(policy, lastBroadcast.current, now, pos)) {
         lastBroadcast.current = { at: now, position: { lat: pos.lat, lng: pos.lng } };
-        tripChannel.current.send({
-          type: 'broadcast',
-          event: 'location',
-          payload: { lat: pos.lat, lng: pos.lng, heading: pos.heading, at: new Date(now).toISOString() },
-        });
+        for (const channel of tripChannels.current) {
+          channel.send({
+            type: 'broadcast',
+            event: 'location',
+            payload: { lat: pos.lat, lng: pos.lng, heading: pos.heading, at: new Date(now).toISOString() },
+          });
+        }
       }
 
       if (now - lastStored.current >= policy.storeEverySeconds * 1000) {
@@ -186,28 +202,32 @@ export function DispatchProvider({ children }: { children: ReactNode }) {
     };
   }, [online, userId, refresh]);
 
-  // ---------------------------------------------------------------- trip channel
+  // ---------------------------------------------------------------- trip channels
   useEffect(() => {
-    if (!tripId) return;
-    let channel: RealtimeChannel | null = null;
+    if (!channelKey) return;
+    const channels: RealtimeChannel[] = [];
     let cancelled = false;
     (async () => {
       await supabase.realtime.setAuth();
       if (cancelled) return;
-      channel = supabase
-        .channel(`trip:${tripId}`, { config: { private: true, broadcast: { self: false } } })
-        .on('broadcast', { event: 'status' }, () => refresh())
-        .subscribe((status) => {
-          tripChannel.current = status === 'SUBSCRIBED' ? channel : null;
-        });
+      for (const id of channelKey.split(',')) {
+        const channel = supabase
+          .channel(`trip:${id}`, { config: { private: true, broadcast: { self: false } } })
+          .on('broadcast', { event: 'status' }, () => refresh())
+          .subscribe((status) => {
+            const others = tripChannels.current.filter((c) => c !== channel);
+            tripChannels.current = status === 'SUBSCRIBED' ? [...others, channel] : others;
+          });
+        channels.push(channel);
+      }
     })();
     lastBroadcast.current = null;
     return () => {
       cancelled = true;
-      tripChannel.current = null;
-      if (channel) supabase.removeChannel(channel);
+      tripChannels.current = [];
+      for (const channel of channels) supabase.removeChannel(channel);
     };
-  }, [tripId, refresh]);
+  }, [channelKey, refresh]);
 
   // ---------------------------------------------------------------- fallbacks
   // Poll when Realtime is down, and whenever an offer is open so its expiry
@@ -244,9 +264,10 @@ export function DispatchProvider({ children }: { children: ReactNode }) {
   );
 
   const advance = useCallback(
-    async (to: TripStatus, paidBy?: PaymentMethod) => {
-      if (!tripId) return;
-      const { error } = await supabase.rpc('advance_trip', { p_trip_id: tripId, p_to: to, p_paid_by: paidBy ?? null });
+    async (to: TripStatus, paidBy?: PaymentMethod, id?: string) => {
+      const target = id ?? tripId;
+      if (!target) return;
+      const { error } = await supabase.rpc('advance_trip', { p_trip_id: target, p_to: to, p_paid_by: paidBy ?? null });
       if (error) fail(error);
       await refresh();
     },
@@ -254,9 +275,10 @@ export function DispatchProvider({ children }: { children: ReactNode }) {
   );
 
   const cancel = useCallback(
-    async (reason?: string) => {
-      if (!tripId) return;
-      const { error } = await supabase.rpc('cancel_trip', { p_trip_id: tripId, p_reason: reason ?? null });
+    async (reason?: string, id?: string) => {
+      const target = id ?? tripId;
+      if (!target) return;
+      const { error } = await supabase.rpc('cancel_trip', { p_trip_id: target, p_reason: reason ?? null });
       if (error) fail(error);
       await refresh();
     },

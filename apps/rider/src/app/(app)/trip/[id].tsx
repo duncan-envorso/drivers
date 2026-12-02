@@ -4,11 +4,15 @@ import {
   formatDistance,
   formatRand,
   isActiveTrip,
+  isRiderShare,
+  nameList,
   riderStatusText,
+  type RiderShare,
+  type Trip,
 } from '@drivers/shared';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Alert, Animated, Linking, Modal, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { Icon } from '@/components/brand';
 import { TripMap } from '@/components/trip-map';
@@ -33,7 +37,7 @@ import {
 } from '@/components/ui';
 import { useCopy, useErrorText, type Copy } from '@/lib/copy';
 import { useLang } from '@/lib/lang';
-import { cancelTrip, useTrip } from '@/lib/trips';
+import { cancelTrip, startSharedSearch, useTrip } from '@/lib/trips';
 
 const MAP_KEY = 'show-map';
 
@@ -121,6 +125,68 @@ export default function TripScreen() {
 
   const sosSheet = <SosSheet open={sos} onClose={() => setSos(false)} onShare={shareTrip} />;
   const weak = isActiveTrip(trip.status) && trip.status !== 'searching' && !live;
+  const share = isRiderShare(trip.shared) ? trip.shared : null;
+  const sharedCard = share ? <SharedCard trip={trip} share={share} /> : null;
+
+  async function findDriverNow() {
+    setBusy(true);
+    setActionError(null);
+    try {
+      setTrip(await startSharedSearch(trip!.id));
+    } catch (e) {
+      setActionError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // A shared ride waiting for others to join
+  if (trip.status === 'searching' && share?.status === 'gathering') {
+    return (
+      <Screen bg={colors.yellow}>
+        <ScrollView contentContainerStyle={styles.page}>
+          <Body bold>
+            {trip.from_zone} → {trip.to_zone} · {fare} {trip.needs_card ? c.cardLower : c.cashLower}
+          </Body>
+          <Display size={32}>{share.kind === 'group' ? c.waitingForFriends : c.waitingForOthers}</Display>
+          <Countdown until={share.dispatch_at}>
+            {(left) => (
+              <Body size={18}>
+                {share.kind === 'open'
+                  ? c.lookingForOthers(left)
+                  : share.is_lead
+                    ? c.friendsWait(left)
+                    : c.friendsWaitJoined}
+              </Body>
+            )}
+          </Countdown>
+          {share.kind === 'open' && share.riders.length === 1 && (
+            <Body color={colors.ink2}>{c.goingSoloAfter(formatRand(share.solo_fare_cents ?? trip.fare_cents))}</Body>
+          )}
+          {sharedCard}
+          <Card style={styles.between}>
+            <View>
+              <Label>{c.yourCode}</Label>
+              <Big size={44}>{share.code}</Big>
+            </View>
+            <Button
+              title={c.sendCode}
+              icon="share"
+              variant="outline"
+              size="medium"
+              onPress={() => Share.share({ message: c.codeMessage(share.code) }).catch(() => {})}
+            />
+          </Card>
+          <ErrorText>{actionError}</ErrorText>
+        </ScrollView>
+        <View style={styles.footer}>
+          {share.is_lead && <Button title={c.findDriverNow} variant="dark" onPress={findDriverNow} loading={busy} />}
+          <Button title={c.leaveRide} variant="quiet" onPress={confirmCancel} disabled={busy} />
+        </View>
+      </Screen>
+    );
+  }
 
   // ---------------------------------------------------------------------------
   if (trip.status === 'searching') {
@@ -141,6 +207,7 @@ export default function TripScreen() {
             <Icon name="clock" size={22} />
             <Body style={{ flex: 1 }}>{c.findingTime}</Body>
           </View>
+          {sharedCard}
           <ErrorText>{actionError}</ErrorText>
         </ScrollView>
         <View style={styles.footer}>
@@ -203,6 +270,7 @@ export default function TripScreen() {
               </View>
             )}
           </Card>
+          {sharedCard}
           <View style={styles.tiles}>
             <TileButton label={c.shareTrip} icon="share" onPress={shareTrip} />
             <TileButton label={showMap ? c.hideMap : c.showMapShort} icon="map" onPress={toggleMap} />
@@ -272,6 +340,7 @@ export default function TripScreen() {
             <Icon name={trip.needs_card ? 'card' : 'cash'} size={24} />
             <Body style={{ flex: 1 }}>{c.youllPay(driverName, fare, method)}</Body>
           </Card>
+          {sharedCard}
           {weak && <Badge tone="warn">{c.weakConnection}</Badge>}
           {showMap ? (
             <TripMap markers={markers} fitKey={`${trip.status}:${markers.driver ? 'driver' : 'none'}`} style={styles.map} />
@@ -306,6 +375,11 @@ export default function TripScreen() {
             </View>
             <Icon name={trip.paid_by === 'card' || trip.needs_card ? 'card' : 'cash'} size={44} />
           </Card>
+          {share?.solo_fare_cents && share.solo_fare_cents > trip.fare_cents ? (
+            <Notice tone="ok" icon="people">
+              {c.youSave(formatRand(share.solo_fare_cents - trip.fare_cents))}
+            </Notice>
+          ) : null}
         </ScrollView>
         <View style={styles.footer}>
           <Button title={c.done} variant="dark" onPress={() => router.replace('/home')} />
@@ -335,6 +409,44 @@ export default function TripScreen() {
       </View>
     </Screen>
   );
+}
+
+/** Who else is in a shared ride, the price against riding alone, and the stop. */
+function SharedCard({ trip, share }: { trip: Trip; share: RiderShare }) {
+  const c = useCopy();
+  const others = share.riders.filter((r) => !r.me).map((r) => r.first_name);
+  const solo = share.solo_fare_cents;
+  const riding = trip.status === 'accepted' || trip.status === 'arrived' || trip.status === 'in_progress';
+  return (
+    <Card tint={colors.sand} style={{ gap: 6 }}>
+      <View style={styles.inline}>
+        <Icon name="people" size={24} />
+        <Heading size={18}>{c.sharedRide}</Heading>
+      </View>
+      <Body>{others.length ? c.ridingWith(nameList(others, c.and)) : c.justYouSoFar}</Body>
+      {solo && solo > trip.fare_cents ? (
+        <Body bold>
+          {formatRand(trip.fare_cents)} {c.insteadOf(formatRand(solo))}
+        </Body>
+      ) : null}
+      {riding && share.stop && share.stops > 1 ? (
+        <Body muted size={14}>
+          {c.stopOf(share.stop, share.stops)}
+        </Body>
+      ) : null}
+    </Card>
+  );
+}
+
+/** Re-renders every second with the time left until `until`, as "1:45". */
+function Countdown({ until, children }: { until: string; children: (left: string) => ReactNode }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const s = Math.max(0, Math.round((new Date(until).getTime() - now) / 1000));
+  return <>{children(`${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`)}</>;
 }
 
 function clock(ms: number) {
