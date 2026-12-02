@@ -16,7 +16,7 @@ psql_() { "$PG_BIN/psql" -h /tmp -p "$port" -U postgres -d postgres -v ON_ERROR_
 psql_ -f "$here/stub_supabase.sql"
 for f in "$root"/migrations/*.sql; do psql_ -f "$f"; done
 # The sample data must load too.
-psql_ -1 -f "$root/seed.sql" -c "delete from public.fare_rules; delete from public.fare_zones;"
+psql_ -1 -f "$root/seed.sql" -c "delete from public.fare_zones;"
 psql_ -f "$here/helpers.sql"
 for t in "$here"/*.test.sql; do
   echo "== $(basename "$t")"

@@ -38,6 +38,10 @@ export interface Trip {
   id: string;
   status: TripStatus;
   fare_cents: number;
+  /** Null for trips booked before fares went by distance. */
+  distance_m: number | null;
+  passengers: number;
+  time_band: TimeBand | null;
   needs_card: boolean;
   paid_by: PaymentMethod | null;
   pickup: LatLng;
@@ -81,9 +85,17 @@ export interface DriverCurrent {
   offer_gone?: boolean;
 }
 
+export type TimeBand = 'night' | 'peak';
+
 export interface FareQuote {
   from_zone: string;
   to_zone: string;
+  distance_m: number;
+  /** 'road' when it came from routing, 'estimate' when worked out from the straight line. */
+  distance_source: 'road' | 'estimate';
+  passengers: number;
+  time_band: TimeBand | null;
+  multiplier: number;
   fare_cents: number;
 }
 
@@ -204,7 +216,8 @@ export const DRIVER_STATUS_TEXT: Record<TripStatus, string> = {
 export const TRIP_ERROR_MESSAGES: Record<string, string> = {
   outside_area_pickup: "We don't pick up there yet. Move the pickup pin into one of our areas.",
   outside_area_dropoff: "We don't drop off there yet. Choose a drop-off inside one of our areas.",
-  no_fare: "We don't have a fare for that trip yet.",
+  fare_changed: 'The price has changed since you looked. Check the new price and book again.',
+  passengers: 'A ride takes 1 to 7 passengers.',
   active_trip: 'You already have a trip booked.',
   offline: 'Go online first.',
 };

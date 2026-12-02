@@ -1,4 +1,4 @@
-import { ACTIVE_TRIP_STATUSES, formatRand } from '@drivers/shared';
+import { ACTIVE_TRIP_STATUSES, formatDistance, formatRand } from '@drivers/shared';
 import Link from 'next/link';
 import { AutoRefresh } from '@/components/auto-refresh';
 import { createClient } from '@/lib/supabase/server';
@@ -71,6 +71,13 @@ export default async function TripsPage({ searchParams }: { searchParams: Promis
                   </td>
                   <td>
                     {t.from_zone} → {t.to_zone}
+                    {(t.distance_m || t.passengers > 1) && (
+                      <div className="muted small">
+                        {t.distance_m ? formatDistance(t.distance_m) : ''}
+                        {t.distance_m && t.passengers > 1 ? ' · ' : ''}
+                        {t.passengers > 1 ? `${t.passengers} people` : ''}
+                      </div>
+                    )}
                     {t.pickup_note && <div className="muted small">Pickup: {t.pickup_note}</div>}
                   </td>
                   <td>

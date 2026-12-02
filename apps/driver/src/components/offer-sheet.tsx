@@ -53,6 +53,8 @@ export function OfferSheet() {
           <Text style={[styles.fare, { color: t.text }]}>{formatRand(trip.fare_cents)}</Text>
           <Body>
             {trip.from_zone} → {trip.to_zone}
+            {trip.distance_m ? ` · ${formatDistance(trip.distance_m)} trip` : ''}
+            {trip.passengers > 1 ? ` · ${trip.passengers} people` : ''}
           </Body>
           <Body muted>
             Pickup {formatDistance(offer.distance_m)} away

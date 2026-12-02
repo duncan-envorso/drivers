@@ -3,3 +3,4 @@ export * from './phone';
 export * from './verification';
 export * from './trips';
 export * from './zones';
+export * from './pricing';

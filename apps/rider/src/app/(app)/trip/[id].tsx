@@ -2,6 +2,7 @@ import {
   RIDER_STATUS_TEXT,
   SEARCH_MINUTES,
   etaMinutes,
+  formatDistance,
   formatRand,
   isActiveTrip,
   type Trip,
@@ -105,6 +106,8 @@ export default function TripScreen() {
           <View style={{ flex: 1 }}>
             <Body>
               {trip.from_zone} → {trip.to_zone}
+              {trip.distance_m ? ` · ${formatDistance(trip.distance_m)}` : ''}
+              {trip.passengers > 1 ? ` · ${trip.passengers} people` : ''}
             </Body>
             <Body muted>
               {trip.status === 'completed'

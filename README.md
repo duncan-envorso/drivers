@@ -5,7 +5,7 @@ A free ride-hailing platform for Cape Town's outskirts. Riders pay drivers direc
 So far it has two pieces:
 
 - **Driver onboarding.** Drivers sign up with their WhatsApp number, add their vehicle and upload their documents, and an admin approves or rejects each document in the dashboard. A driver can only go online while every required document is approved and in date, and is taken offline again when one expires.
-- **Ride booking and live tracking.** Riders book in the rider app at a fixed zone-to-zone fare. The request goes to the nearest approved, online driver, one at a time. Once a driver accepts, the rider watches the car come on a map, and the driver records how the rider paid at the end.
+- **Ride booking and live tracking.** Riders book in the rider app at a price set by road distance and fixed when they book. The request goes to the nearest approved, online driver, one at a time. Once a driver accepts, the rider watches the car come on a map, and the driver records how the rider paid at the end.
 
 ## Layout
 
@@ -28,7 +28,9 @@ The rules live in the database (`supabase/migrations`), so the apps can't get ar
 
 ## How ride booking works
 
-1. **Fares.** An admin draws zones on the map under **Fares** in the dashboard (clicking round the edge; pasting GeoJSON from [geojson.io](https://geojson.io) also works) and sets a fixed fare for each pair of zones. The rider sees the fare before booking and pays the driver directly in cash or by the driver's card machine.
+1. **Fares.** An admin draws the zones we operate in on the map under **Fares** in the dashboard (clicking round the edge; pasting GeoJSON from [geojson.io](https://geojson.io) also works). Pickup and drop-off must both be in an active zone. A trip costs a base fare plus a rate per km, never less than a minimum, plus a charge for each extra passenger; night and weekday busy times can have a multiplier. The zone the trip starts in can have its own base fare, rate and minimum. The rider sees the distance and price before booking, the price is fixed on the trip, and they pay the driver directly in cash or by the driver's card machine.
+
+   The road distance comes from free OpenStreetMap routing: the rider app asks the public [OSRM](https://project-osrm.org) demo server, then the [FOSSGIS](https://routing.openstreetmap.de) one. Both are volunteer-run with no uptime promise (OSRM asks for at most one request a second), and the app asks once per quote. If neither answers within 5 seconds, or a distance looks wrong, the database charges the straight line × 1.3 instead (`trip_distance` in the `distance_pricing` migration). If traffic grows, run your own OSRM server and point `ROUTERS` in `packages/shared/src/pricing.ts` at it.
 2. **Booking.** The rider app sets the pickup from the phone's location (or a tap on the map), the rider taps where they're going, and `request_trip` creates the trip. Riders who have no cash can ask for a driver who takes card.
 3. **Dispatch.** `dispatch_trip` offers the trip to the nearest driver who is online, approved, not on a trip and has reported a position in the last 3 minutes, within 15 km. Each driver gets 20 seconds to accept. On a decline or timeout the next nearest driver is asked. After 5 minutes without a driver the trip ends as "no drivers".
    There's no background worker: dispatch moves forward whenever the rider app checks the trip (every 4 seconds while searching) or a driver answers. The daily job closes searches nobody is watching any more.
@@ -122,5 +124,5 @@ Everything below has a free tier. Nothing here needs a credit card except Meta, 
 2. **Vercel.** Import the repo with root directory `apps/web` and set the variables from `apps/web/.env.example`. `vercel.json` schedules the daily job at 00:00 South African time: it updates driver compliance, closes abandoned trip searches and trims old location trails.
 3. **WhatsApp.** In a Meta developer app, add WhatsApp, register the business number, and point the webhook at `https://<your-app>.vercel.app/api/whatsapp/webhook` with your `WHATSAPP_VERIFY_TOKEN`. Subscribe to the `messages` field.
 4. **First admin.** Create the user in Supabase (Authentication → Users → Add user), then run in the SQL editor: `update public.profiles set is_admin = true where id = (select id from auth.users where email = 'you@example.org');`
-5. **Fares.** Sign in to the dashboard, open **Fares**, add the zones and set the fares. Nobody can book until there's at least one zone with a fare.
+5. **Fares.** Sign in to the dashboard, open **Fares**, add the zones and check the pricing. Nobody can book until there's at least one zone.
 6. **Apps.** Set the `EXPO_PUBLIC_*` variables in `apps/driver` and `apps/rider` and build each with EAS (`npx eas build -p android`).

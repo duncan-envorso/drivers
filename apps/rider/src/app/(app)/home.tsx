@@ -1,4 +1,13 @@
-import { formatRand, isActiveTrip, type FareQuote, type LatLng } from '@drivers/shared';
+import {
+  MAX_PASSENGERS,
+  TRIP_ERROR_MESSAGES,
+  formatDistance,
+  formatRand,
+  isActiveTrip,
+  roadDistanceMetres,
+  type FareQuote,
+  type LatLng,
+} from '@drivers/shared';
 import * as Location from 'expo-location';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -26,6 +35,10 @@ export default function Home() {
   const [name, setName] = useState<string | null>(null);
   const [nameInput, setNameInput] = useState('');
 
+  const [passengers, setPassengers] = useState(1);
+  // undefined while routing is being asked; null when it couldn't say.
+  const [roadM, setRoadM] = useState<number | null | undefined>(undefined);
+  const [requote, setRequote] = useState(0);
   const [quote, setQuote] = useState<FareQuote | null>(null);
   const [quoteError, setQuoteError] = useState<string | null>(null);
   const [locationError, setLocationError] = useState<string | null>(null);
@@ -68,18 +81,29 @@ export default function Home() {
     });
   }, []);
 
+  // The road distance, once per pickup and drop-off.
+  useEffect(() => {
+    setRoadM(undefined);
+    if (!pickup || !dropoff) return;
+    let stale = false;
+    roadDistanceMetres(pickup, dropoff).then((m) => !stale && setRoadM(m));
+    return () => {
+      stale = true;
+    };
+  }, [pickup, dropoff]);
+
   useEffect(() => {
     setQuote(null);
     setQuoteError(null);
-    if (!pickup || !dropoff) return;
+    if (!pickup || !dropoff || roadM === undefined) return;
     let stale = false;
-    quoteFare(pickup, dropoff)
+    quoteFare(pickup, dropoff, roadM, passengers)
       .then((q) => !stale && setQuote(q))
       .catch((e) => !stale && setQuoteError(e instanceof Error ? e.message : 'Could not get a fare.'));
     return () => {
       stale = true;
     };
-  }, [pickup, dropoff]);
+  }, [pickup, dropoff, roadM, passengers, requote]);
 
   const onTap = useCallback(
     (p: LatLng) => {
@@ -105,10 +129,22 @@ export default function Home() {
         await saveName(userId, nameInput);
         setName(nameInput.trim());
       }
-      const trip = await requestTrip({ pickup, dropoff, pickupNote, dropoffNote, needsCard });
+      const trip = await requestTrip({
+        pickup,
+        dropoff,
+        pickupNote,
+        dropoffNote,
+        needsCard,
+        roadDistanceM: roadM ?? null,
+        passengers,
+        quotedFareCents: quote.fare_cents,
+      });
       router.replace({ pathname: '/trip/[id]', params: { id: trip.id } });
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not book. Try again.');
+      const message = e instanceof Error ? e.message : 'Could not book. Try again.';
+      setError(message);
+      // The price moved (e.g. the night rate started): show the new one.
+      if (message === TRIP_ERROR_MESSAGES.fare_changed) setRequote((n) => n + 1);
     } finally {
       setBusy(false);
     }
@@ -148,9 +184,15 @@ export default function Home() {
           <View style={styles.quote}>
             <View style={{ flex: 1 }}>
               <Body>
-                {quote.from_zone} → {quote.to_zone}
+                {formatDistance(quote.distance_m)}
+                {quote.distance_source === 'estimate' ? ' (about)' : ''} · {quote.from_zone}
+                {quote.to_zone !== quote.from_zone ? ` → ${quote.to_zone}` : ''}
               </Body>
-              <Body muted>Fixed fare. Pay the driver directly.</Body>
+              <Body muted>
+                {quote.passengers > 1 ? `For ${quote.passengers} people. ` : ''}
+                {quote.time_band === 'night' ? 'Night rate. ' : quote.time_band === 'peak' ? 'Busy-time rate. ' : ''}
+                The price is fixed when you book. Pay the driver directly.
+              </Body>
             </View>
             <Text style={[styles.fare, { color: t.text }]}>{formatRand(quote.fare_cents)}</Text>
           </View>
@@ -158,6 +200,32 @@ export default function Home() {
           <ErrorText>{quoteError}</ErrorText>
         ) : (
           <Body muted>Working out the fare…</Body>
+        )}
+        {pickup && dropoff && (
+          <View style={styles.passengers}>
+            <Body style={{ flex: 1 }}>People riding</Body>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="One fewer person"
+              disabled={passengers <= 1}
+              onPress={() => setPassengers((n) => Math.max(1, n - 1))}
+              style={[styles.step, { borderColor: t.border, opacity: passengers <= 1 ? 0.4 : 1 }]}
+            >
+              <Text style={[styles.stepText, { color: t.text }]}>−</Text>
+            </Pressable>
+            <Text style={[styles.count, { color: t.text }]} accessibilityLiveRegion="polite">
+              {passengers}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="One more person"
+              disabled={passengers >= MAX_PASSENGERS}
+              onPress={() => setPassengers((n) => Math.min(MAX_PASSENGERS, n + 1))}
+              style={[styles.step, { borderColor: t.border, opacity: passengers >= MAX_PASSENGERS ? 0.4 : 1 }]}
+            >
+              <Text style={[styles.stepText, { color: t.text }]}>+</Text>
+            </Pressable>
+          </View>
         )}
       </Card>
 
@@ -204,5 +272,9 @@ const styles = StyleSheet.create({
   map: { height: 340 },
   quote: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   fare: { fontSize: 28, fontWeight: '800' },
+  passengers: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 12 },
+  step: { width: 40, height: 40, borderWidth: 1, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  stepText: { fontSize: 22, fontWeight: '700' },
+  count: { fontSize: 18, fontWeight: '700', minWidth: 20, textAlign: 'center' },
   switchRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginVertical: 8 },
 });
