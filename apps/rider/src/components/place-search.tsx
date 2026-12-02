@@ -1,8 +1,8 @@
-import { MIN_QUERY_LENGTH, type LatLng, type Place } from '@drivers/shared';
+import { MIN_QUERY_LENGTH, type LatLng, type Place, type PlaceSuggestion } from '@drivers/shared';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useCopy } from '@/lib/copy';
-import { SearchError, searchPlaces } from '@/lib/places';
+import { SearchError, newSearchSession, resolvePlace, searchPlaces } from '@/lib/places';
 import { Icon, type IconName } from './brand';
 import { colors, fonts } from './ui';
 
@@ -32,9 +32,11 @@ export function PlaceSearch({
 }) {
   const c = useCopy();
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState<Place[] | null>(null);
+  const [results, setResults] = useState<PlaceSuggestion[] | null>(null);
+  const [session] = useState(newSearchSession);
+  const [picking, setPicking] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<'offline' | 'down' | null>(null);
+  const [error, setError] = useState<SearchError['code'] | null>(null);
 
   // Waits for a pause in typing, and drops answers to older searches.
   useEffect(() => {
@@ -47,7 +49,7 @@ export function PlaceSearch({
     const controller = new AbortController();
     setLoading(true);
     const timer = setTimeout(() => {
-      searchPlaces(query, near, controller.signal)
+      searchPlaces(query, near, session, controller.signal)
         .then((places) => setResults(places))
         .catch((e) => {
           if (!controller.signal.aborted) {
@@ -66,7 +68,19 @@ export function PlaceSearch({
   }, [query]);
 
   const typing = query.trim().length >= MIN_QUERY_LENGTH;
-  const list = typing ? (results ?? []) : recent;
+  const list: PlaceSuggestion[] = typing ? (results ?? []) : recent;
+
+  async function pick(s: PlaceSuggestion) {
+    setPicking(s.id);
+    setError(null);
+    try {
+      onPick(await resolvePlace(s, session));
+    } catch (e) {
+      setError(e instanceof SearchError ? e.code : 'notFound');
+    } finally {
+      setPicking(null);
+    }
+  }
 
   return (
     <View>
@@ -102,19 +116,24 @@ export function PlaceSearch({
           key={p.id}
           accessibilityRole="button"
           accessibilityLabel={`${p.name}${p.detail ? `, ${p.detail}` : ''}`}
-          onPress={() => onPick(p)}
+          disabled={!!picking}
+          onPress={() => pick(p)}
           style={styles.row}
         >
           <Icon name={typing ? 'pin' : 'clock'} size={22} color={colors.stone} />
           <View style={{ flex: 1 }}>
-            <Text style={styles.name}>{p.name}</Text>
+            <Text style={styles.name}>
+              {p.name}
+              {picking === p.id ? ' …' : ''}
+            </Text>
             {!!p.detail && <Text style={styles.detail}>{p.detail}</Text>}
           </View>
         </Pressable>
       ))}
 
+      {typing && results?.some((p) => p.googlePlaceId) && <Text style={styles.hint}>{c.fromGoogle}</Text>}
       {typing && !loading && results?.length === 0 && !error && <Text style={styles.hint}>{c.noResults}</Text>}
-      {error && <Text style={[styles.hint, { color: colors.bad }]}>{error === 'offline' ? c.searchOffline : c.searchDown}</Text>}
+      {error && <Text style={[styles.hint, { color: colors.bad }]}>{error === 'offline' ? c.searchOffline : error === 'notFound' ? c.placeNotFound : c.searchDown}</Text>}
     </View>
   );
 }

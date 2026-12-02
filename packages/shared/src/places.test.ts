@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { addRecentPlace, cleanQuery, parsePhoton, photonUrl, type Place } from './places';
+import {
+  addRecentPlace,
+  cleanQuery,
+  googleAutocompleteBody,
+  isResolvedPlace,
+  leadingHouseNumber,
+  needsGoogle,
+  parseGoogleAutocomplete,
+  parseGoogleDetails,
+  parsePhoton,
+  photonUrl,
+  type Place,
+} from './places';
 
 const feature = (coords: [number, number], properties: Record<string, unknown>) => ({
   type: 'Feature',
@@ -80,5 +92,65 @@ describe('place search', () => {
     for (const id of ['a', 'b', 'c', 'd', 'e', 'f', 'g']) recent = addRecentPlace(recent, p(id));
     expect(recent.map((x) => x.id)).toEqual(['g', 'f', 'e', 'd', 'c', 'b']);
     expect(addRecentPlace(recent, p('d')).map((x) => x.id)).toEqual(['d', 'g', 'f', 'e', 'c', 'b']);
+  });
+});
+
+describe('Google fallback', () => {
+  const photonPlace = (name: string): Place => ({ id: name, name, detail: '', lat: -33.9, lng: 18.6 });
+
+  it('spots a house number at the start', () => {
+    expect(leadingHouseNumber('5 Loerie Ave, Robinvale')).toBe('5');
+    expect(leadingHouseNumber('12A Dahlia Street')).toBe('12a');
+    expect(leadingHouseNumber('Loerie Ave 7349')).toBeNull();
+    expect(leadingHouseNumber('Atlantis Mall')).toBeNull();
+  });
+
+  it('asks Google only when OpenStreetMap falls short', () => {
+    expect(needsGoogle('atlantis mall', [photonPlace('Atlantis Mall')])).toBe(false);
+    expect(needsGoogle('somewhere odd', [])).toBe(true);
+    expect(needsGoogle('5 Loerie Ave', [photonPlace('Loerie Avenue')])).toBe(true);
+    expect(needsGoogle('5 Loerie Ave', [photonPlace('5 Loerie Avenue')])).toBe(false);
+  });
+
+  it('builds the autocomplete request for South Africa near the rider', () => {
+    const body = googleAutocompleteBody('5 Loerie Ave', { lat: -33.57, lng: 18.49 }, 'tok');
+    expect(body.includedRegionCodes).toEqual(['za']);
+    expect(body.sessionToken).toBe('tok');
+    expect(body.locationBias.circle.center).toEqual({ latitude: -33.57, longitude: 18.49 });
+    expect(googleAutocompleteBody('x', { lat: -26.2, lng: 28 }, 't').locationBias.circle.center.latitude).toBe(-33.8);
+  });
+
+  it('reads autocomplete suggestions', () => {
+    expect(
+      parseGoogleAutocomplete({
+        suggestions: [
+          {
+            placePrediction: {
+              placeId: 'abc',
+              text: { text: '5 Loerie Ave, Robinvale, Cape Town, 7349, South Africa' },
+              structuredFormat: {
+                mainText: { text: '5 Loerie Ave' },
+                secondaryText: { text: 'Robinvale, Cape Town, 7349, South Africa' },
+              },
+            },
+          },
+          { queryPrediction: { text: { text: 'loerie' } } },
+        ],
+      }),
+    ).toEqual([{ id: 'Gabc', name: '5 Loerie Ave', detail: 'Robinvale, Cape Town, 7349', googlePlaceId: 'abc' }]);
+    expect(parseGoogleAutocomplete({})).toEqual([]);
+  });
+
+  it('reads the position from place details', () => {
+    expect(parseGoogleDetails({ id: 'abc', location: { latitude: -33.58, longitude: 18.5 } })).toEqual({
+      lat: -33.58,
+      lng: 18.5,
+    });
+    expect(parseGoogleDetails({ id: 'abc' })).toBeNull();
+  });
+
+  it('tells resolved places from suggestions', () => {
+    expect(isResolvedPlace(photonPlace('x'))).toBe(true);
+    expect(isResolvedPlace({ id: 'G1', name: 'x', detail: '', googlePlaceId: '1' })).toBe(false);
   });
 });

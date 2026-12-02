@@ -1,31 +1,83 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const google = vi.hoisted(() => ({
+  googleKey: vi.fn<() => string | null>(() => null),
+  googleAutocomplete: vi.fn(async () => [] as unknown[]),
+  googlePlacePosition: vi.fn(async () => null as unknown),
+}));
+vi.mock('@/lib/google-places', async () => ({
+  ...google,
+  cleanSession: (v: string | null) => (v && /^[A-Za-z0-9-]{8,64}$/.test(v) ? v : null),
+}));
+
+import { GET as details } from './details/route';
 import { GET } from './route';
 
-const photon = {
+const photon = (name: string) => ({
   features: [
     {
       type: 'Feature',
       geometry: { type: 'Point', coordinates: [18.4931, -33.5712] },
-      properties: { osm_type: 'W', osm_id: 1, name: 'Atlantis Mall', city: 'Atlantis' },
+      properties: { osm_type: 'W', osm_id: 1, name, city: 'Atlantis' },
     },
   ],
-};
+});
+const fromGoogle = { id: 'Gabc', name: '5 Loerie Ave', detail: 'Robinvale, Cape Town', googlePlaceId: 'abc' };
+const session = { 'x-search-session': 'session-1234' };
 
-afterEach(() => vi.unstubAllGlobals());
+beforeEach(() => {
+  google.googleKey.mockReturnValue(null);
+  google.googleAutocomplete.mockResolvedValue([]);
+  google.googlePlacePosition.mockResolvedValue(null);
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe('GET /api/places', () => {
   it('asks Photon near the rider and caches the answer', async () => {
-    const fetch = vi.fn(async () => new Response(JSON.stringify(photon)));
+    const fetch = vi.fn(async () => new Response(JSON.stringify(photon('Atlantis Mall'))));
     vi.stubGlobal('fetch', fetch);
-    const res = await GET(new Request('http://x/api/places?q=atlantis%20mall&lat=-33.57&lng=18.49'));
+    google.googleKey.mockReturnValue('key');
+    const res = await GET(
+      new Request('http://x/api/places?q=atlantis%20mall&lat=-33.57&lng=18.49', { headers: session }),
+    );
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       places: [{ id: 'W1', name: 'Atlantis Mall', detail: 'Atlantis', lat: -33.5712, lng: 18.4931 }],
     });
     expect(res.headers.get('cache-control')).toContain('s-maxage=86400');
+    expect(google.googleAutocomplete).not.toHaveBeenCalled();
     const url = new URL(String((fetch.mock.calls[0] as unknown[])[0]));
     expect(url.searchParams.get('q')).toBe('atlantis mall');
     expect(url.searchParams.get('lat')).toBe('-33.57');
+  });
+
+  it('asks Google for a house number OpenStreetMap lacks, and does not cache it', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify(photon('Loerie Avenue')))),
+    );
+    google.googleKey.mockReturnValue('key');
+    google.googleAutocomplete.mockResolvedValue([fromGoogle]);
+    const res = await GET(new Request('http://x/api/places?q=5%20Loerie%20Ave', { headers: session }));
+    const body = await res.json();
+    expect(body.places.map((p: { name: string }) => p.name)).toEqual(['5 Loerie Ave', 'Loerie Avenue']);
+    expect(google.googleAutocomplete).toHaveBeenCalledWith('5 Loerie Ave', null, 'session-1234');
+    expect(res.headers.get('cache-control')).toBe('no-store');
+  });
+
+  it('does not cache a Photon-only answer that wanted Google', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify(photon('Loerie Avenue')))),
+    );
+    const res = await GET(new Request('http://x/api/places?q=5%20Loerie%20Ave', { headers: session }));
+    expect((await res.json()).places).toHaveLength(1);
+    expect(google.googleAutocomplete).not.toHaveBeenCalled();
+    expect(res.headers.get('cache-control')).toBe('no-store');
   });
 
   it('refuses a search that is too short', async () => {
@@ -36,15 +88,40 @@ describe('GET /api/places', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it('says to use the map when Photon is down', async () => {
+  it('still answers from Google when Photon is down', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => new Response('busy', { status: 503 })),
     );
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    google.googleKey.mockReturnValue('key');
+    google.googleAutocomplete.mockResolvedValue([fromGoogle]);
+    const res = await GET(new Request('http://x/api/places?q=5%20Loerie%20Ave', { headers: session }));
+    expect(res.status).toBe(200);
+    expect((await res.json()).places).toEqual([fromGoogle]);
+  });
+
+  it('says to use the map when nothing works', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('busy', { status: 503 })),
+    );
     const res = await GET(new Request('http://x/api/places?q=atlantis'));
     expect(res.status).toBe(502);
     expect((await res.json()).error).toContain('Tap the map');
-    expect(res.headers.get('cache-control') ?? '').not.toContain('s-maxage');
+    expect(res.headers.get('cache-control')).toBe('no-store');
+  });
+});
+
+describe('GET /api/places/details', () => {
+  it('returns the position of a Google place', async () => {
+    google.googlePlacePosition.mockResolvedValue({ lat: -33.58, lng: 18.5 });
+    const res = await details(new Request('http://x/api/places/details?id=ChIJabc123456', { headers: session }));
+    expect(await res.json()).toEqual({ lat: -33.58, lng: 18.5 });
+    expect(google.googlePlacePosition).toHaveBeenCalledWith('ChIJabc123456', 'session-1234');
+  });
+
+  it('refuses a bad id and reports a failed lookup', async () => {
+    expect((await details(new Request('http://x/api/places/details?id=../x'))).status).toBe(400);
+    expect((await details(new Request('http://x/api/places/details?id=ChIJabc123456'))).status).toBe(502);
   });
 });
