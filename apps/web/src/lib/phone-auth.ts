@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import {
   VERIFICATION_TTL_MINUTES,
+  CODE_PREFIXES,
   extractCode,
   generateCode,
   normalisePhone,
@@ -11,8 +12,9 @@ import {
 /**
  * Phone sign-in over WhatsApp, with no SMS costs:
  *
- * 1. The app sends the driver's number to `start`. We return a short code and
- *    a wa.me link that opens WhatsApp with "DRIVE <code>" ready to send.
+ * 1. The app sends the person's number to `start`. We return a short code and
+ *    a wa.me link that opens WhatsApp with "DRIVE <code>" (or "RIDE <code>"
+ *    from the rider app) ready to send.
  * 2. The driver taps send. Meta calls our webhook; `confirmFromWhatsApp`
  *    marks the verification confirmed if the sender's number and code match.
  *    Incoming messages are free.
@@ -67,7 +69,9 @@ export async function start(
   rawPhone: unknown,
   businessNumber: string,
   now = new Date(),
+  rawApp: unknown = 'driver',
 ) {
+  const app = typeof rawApp === 'string' && rawApp in CODE_PREFIXES ? (rawApp as keyof typeof CODE_PREFIXES) : 'driver';
   const phone = typeof rawPhone === 'string' ? normalisePhone(rawPhone) : null;
   if (!phone) throw new PhoneAuthError(400, 'invalid_phone', 'Enter a valid cellphone number.');
 
@@ -91,7 +95,7 @@ export async function start(
     secret,
     phone,
     code,
-    whatsappUrl: whatsAppLink(businessNumber, code),
+    whatsappUrl: whatsAppLink(businessNumber, code, app),
     expiresAt: expiresAt.toISOString(),
   };
 }

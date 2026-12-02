@@ -1,0 +1,156 @@
+import {
+  TRIP_ERROR_MESSAGES,
+  isActiveTrip,
+  type DriverPosition,
+  type FareQuote,
+  type LatLng,
+  type Trip,
+} from '@drivers/shared';
+import type { RealtimeChannel } from '@supabase/supabase-js';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
+import { supabase } from './supabase';
+
+function fail(error: { message: string; hint?: string | null }): never {
+  throw new Error((error.hint && TRIP_ERROR_MESSAGES[error.hint]) || error.message);
+}
+
+export async function quoteFare(pickup: LatLng, dropoff: LatLng): Promise<FareQuote> {
+  const { data, error } = await supabase.rpc('quote_fare', {
+    p_pickup_lat: pickup.lat,
+    p_pickup_lng: pickup.lng,
+    p_dropoff_lat: dropoff.lat,
+    p_dropoff_lng: dropoff.lng,
+  });
+  if (error) fail(error);
+  return data as FareQuote;
+}
+
+export async function requestTrip(input: {
+  pickup: LatLng;
+  dropoff: LatLng;
+  pickupNote: string;
+  dropoffNote: string;
+  needsCard: boolean;
+}): Promise<Trip> {
+  const { data, error } = await supabase.rpc('request_trip', {
+    p_pickup_lat: input.pickup.lat,
+    p_pickup_lng: input.pickup.lng,
+    p_dropoff_lat: input.dropoff.lat,
+    p_dropoff_lng: input.dropoff.lng,
+    p_pickup_note: input.pickupNote,
+    p_dropoff_note: input.dropoffNote,
+    p_needs_card: input.needsCard,
+  });
+  if (error) fail(error);
+  return data as Trip;
+}
+
+export async function currentTrip(): Promise<Trip | null> {
+  const { data, error } = await supabase.rpc('my_current_trip');
+  if (error) fail(error);
+  return (data as Trip | null) ?? null;
+}
+
+export async function cancelTrip(tripId: string, reason?: string): Promise<Trip> {
+  const { data, error } = await supabase.rpc('cancel_trip', { p_trip_id: tripId, p_reason: reason ?? null });
+  if (error) fail(error);
+  return data as Trip;
+}
+
+/** Riders keep their name on the shared profile; drivers see the first name. */
+export async function saveName(userId: string, fullName: string) {
+  const { error } = await supabase.from('profiles').update({ full_name: fullName.trim() }).eq('id', userId);
+  if (error) fail(error);
+}
+
+export async function loadName(userId: string): Promise<string | null> {
+  const { data } = await supabase.from('profiles').select('full_name').eq('id', userId).maybeSingle();
+  return data?.full_name ?? null;
+}
+
+// While searching, the app checks every few seconds: that check is also what
+// moves the request on to the next driver when one doesn't answer.
+const SEARCH_POLL_MS = 4_000;
+// With Realtime connected, a slow safety check; without it, the fallback.
+const LIVE_POLL_MS = 30_000;
+const FALLBACK_POLL_MS = 10_000;
+
+/**
+ * Follows one trip: its status and, while the driver is coming or driving,
+ * their position. Positions arrive over Realtime from the driver's phone; if
+ * the connection drops the app falls back to the last stored position.
+ */
+export function useTrip(tripId: string | null) {
+  const [trip, setTrip] = useState<Trip | null>(null);
+  const [driverPosition, setDriverPosition] = useState<DriverPosition | null>(null);
+  const [live, setLive] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const latestBroadcast = useRef(0);
+
+  const refresh = useCallback(async () => {
+    if (!tripId) return;
+    const { data, error: err } = await supabase.rpc('get_trip', { p_trip_id: tripId });
+    if (err) {
+      setError(err.message);
+      return;
+    }
+    setError(null);
+    const next = data as Trip;
+    setTrip(next);
+    // Use the stored position only if it's newer than the last broadcast.
+    const stored = next.driver_location;
+    if (!stored || !isActiveTrip(next.status)) setDriverPosition(null);
+    else if (new Date(stored.at).getTime() > latestBroadcast.current) setDriverPosition(stored);
+  }, [tripId]);
+
+  useEffect(() => {
+    setTrip(null);
+    setDriverPosition(null);
+    latestBroadcast.current = 0;
+    refresh();
+  }, [refresh]);
+
+  const status = trip?.status ?? null;
+  const active = status !== null && isActiveTrip(status);
+
+  useEffect(() => {
+    if (!tripId || !active) return;
+    let channel: RealtimeChannel | null = null;
+    let cancelled = false;
+    (async () => {
+      await supabase.realtime.setAuth();
+      if (cancelled) return;
+      channel = supabase
+        .channel(`trip:${tripId}`, { config: { private: true } })
+        .on('broadcast', { event: 'status' }, () => refresh())
+        .on('broadcast', { event: 'location' }, ({ payload }) => {
+          const p = payload as DriverPosition;
+          latestBroadcast.current = new Date(p.at).getTime();
+          setDriverPosition(p);
+        })
+        .subscribe((s) => setLive(s === 'SUBSCRIBED'));
+    })();
+    return () => {
+      cancelled = true;
+      setLive(false);
+      if (channel) supabase.removeChannel(channel);
+    };
+  }, [tripId, active, refresh]);
+
+  useEffect(() => {
+    if (!tripId || !active) return;
+    const ms = status === 'searching' ? SEARCH_POLL_MS : live ? LIVE_POLL_MS : FALLBACK_POLL_MS;
+    const id = setInterval(refresh, ms);
+    return () => clearInterval(id);
+  }, [tripId, active, status, live, refresh]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') refresh();
+    });
+    return () => sub.remove();
+  }, [refresh]);
+
+  return { trip, setTrip, driverPosition, live, error, refresh };
+}

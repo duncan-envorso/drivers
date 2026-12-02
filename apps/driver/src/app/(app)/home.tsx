@@ -1,8 +1,9 @@
-import { COMPLIANCE_MESSAGES, DOCUMENT_INFO } from '@drivers/shared';
+import { COMPLIANCE_MESSAGES, DOCUMENT_INFO, DRIVER_STATUS_TEXT, formatRand } from '@drivers/shared';
 import { Link, router } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { Badge, Body, Button, Card, ErrorText, Title, useTheme, type Tone } from '@/components/ui';
+import { useDispatch } from '@/lib/dispatch';
 import { setOnline, useDriver } from '@/lib/driver';
 import { stateLabel } from '@/lib/labels';
 import { supabase } from '@/lib/supabase';
@@ -25,6 +26,12 @@ export default function Home() {
   const { data, error, loading, reload, setData } = useDriver();
   const [toggling, setToggling] = useState(false);
   const [toggleError, setToggleError] = useState<string | null>(null);
+  const dispatch = useDispatch();
+  const isOnline = data?.driver.is_online ?? false;
+  const { setOnline: setDispatchOnline } = dispatch;
+
+  // Location sharing and offers run while the driver is online.
+  useEffect(() => setDispatchOnline(isOnline), [isOnline, setDispatchOnline]);
 
   if (!data) {
     return (
@@ -85,7 +92,30 @@ export default function Home() {
           {COMPLIANCE_MESSAGES[driver.compliance_status]}
         </Body>
         <ErrorText>{toggleError}</ErrorText>
+        <ErrorText>{driver.is_online ? dispatch.locationError : null}</ErrorText>
+        {driver.is_online && !dispatch.current?.trip && !dispatch.locationError && (
+          <Body muted style={{ marginTop: 4 }}>
+            Waiting for trip requests. Keep the app open; requests pop up here.
+          </Body>
+        )}
       </Card>
+
+      {dispatch.current?.trip && (
+        <Pressable accessibilityRole="button" onPress={() => router.push('/trip')}>
+          <Card style={styles.docRow}>
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={[styles.docTitle, { color: t.text }]}>
+                {DRIVER_STATUS_TEXT[dispatch.current.trip.status]}
+              </Text>
+              <Body muted>
+                {dispatch.current.trip.from_zone} → {dispatch.current.trip.to_zone} ·{' '}
+                {formatRand(dispatch.current.trip.fare_cents)}
+              </Body>
+            </View>
+            <Text style={{ color: t.muted, fontSize: 22 }}>›</Text>
+          </Card>
+        </Pressable>
+      )}
 
       {(!fullName || !vehicle) && (
         <Card>

@@ -66,6 +66,15 @@ describe('WhatsApp phone sign-in', () => {
     expect(sessionForPhone).toHaveBeenCalledTimes(1);
   });
 
+  it('asks riders to send RIDE and confirms it the same way', async () => {
+    const { store } = memoryStore();
+    const s = await start(store, '0821234567', BUSINESS, new Date(), 'rider');
+    expect(s.whatsappUrl).toBe(`https://wa.me/27210000000?text=RIDE%20${s.code}`);
+    expect(await confirmFromWhatsApp(store, '27821234567', `RIDE ${s.code}`)).toBe('+27821234567');
+    // Unknown apps fall back to the driver wording.
+    expect((await start(store, '0821234568', BUSINESS, new Date(), 'nope')).whatsappUrl).toContain('DRIVE');
+  });
+
   it('ignores the code when it comes from a different number', async () => {
     const { store } = memoryStore();
     const s = await start(store, '0821234567', BUSINESS);

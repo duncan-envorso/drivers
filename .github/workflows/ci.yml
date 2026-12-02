@@ -19,5 +19,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm test
+      - name: Install PostGIS
+        run: sudo apt-get update -q && sudo apt-get install -y -q postgresql-16-postgis-3
       - name: Database tests
         run: PG_BIN=/usr/lib/postgresql/16/bin ./supabase/tests/run.sh

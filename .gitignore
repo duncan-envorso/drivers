@@ -18,6 +18,11 @@ apps/driver/dist/
 apps/driver/web-build/
 apps/driver/android/
 apps/driver/ios/
+apps/rider/.expo/
+apps/rider/dist/
+apps/rider/web-build/
+apps/rider/android/
+apps/rider/ios/
 *.jks
 *.p8
 *.p12

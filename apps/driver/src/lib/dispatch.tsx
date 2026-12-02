@@ -1,0 +1,282 @@
+import {
+  TRIP_ERROR_MESSAGES,
+  locationPolicy,
+  shouldBroadcast,
+  type DriverCurrent,
+  type LatLng,
+  type PaymentMethod,
+  type TripStatus,
+} from '@drivers/shared';
+import type { RealtimeChannel } from '@supabase/supabase-js';
+import * as Location from 'expo-location';
+import { useKeepAwake } from 'expo-keep-awake';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { AppState, Vibration } from 'react-native';
+import { useAuth } from './auth';
+import { supabase } from './supabase';
+
+/**
+ * While the driver is online this:
+ * - watches the phone's position and stores it every 60 s (every 30 s on a
+ *   trip), which is how dispatch finds the nearest driver;
+ * - listens on the driver's own Realtime channel for new offers;
+ * - on a trip, broadcasts the position on the trip's channel so the rider
+ *   sees the car move, as often as locationPolicy() allows.
+ *
+ * Location only updates while the app is open. Tracking with the screen off
+ * needs a development build with background location, which can come later.
+ */
+
+const TICK_MS = 5_000;
+const FALLBACK_POLL_MS = 10_000;
+
+interface DispatchState {
+  current: DriverCurrent | null;
+  /** Problems with location permission or GPS. */
+  locationError: string | null;
+  /** True while Realtime is connected; when false the app polls instead. */
+  live: boolean;
+  refresh: () => Promise<void>;
+  respond: (offerId: string, accept: boolean) => Promise<void>;
+  advance: (to: TripStatus, paidBy?: PaymentMethod) => Promise<void>;
+  cancel: (reason?: string) => Promise<void>;
+  /** The home screen tells the provider whether the driver is online. */
+  setOnline: (online: boolean) => void;
+}
+
+const DispatchContext = createContext<DispatchState | null>(null);
+
+export const useDispatch = () => {
+  const ctx = useContext(DispatchContext);
+  if (!ctx) throw new Error('useDispatch outside DispatchProvider');
+  return ctx;
+};
+
+function messageFor(error: { message: string; hint?: string | null }) {
+  return (error.hint && TRIP_ERROR_MESSAGES[error.hint]) || error.message;
+}
+
+export function DispatchProvider({ children }: { children: ReactNode }) {
+  const { session } = useAuth();
+  const userId = session?.user.id ?? null;
+  const [online, setOnline] = useState(false);
+  const [current, setCurrent] = useState<DriverCurrent | null>(null);
+  const [locationError, setLocationError] = useState<string | null>(null);
+  const [live, setLive] = useState(false);
+
+  const position = useRef<(LatLng & { heading: number | null; accuracy: number | null }) | null>(null);
+  const lastStored = useRef(0);
+  const lastBroadcast = useRef<{ at: number; position: LatLng } | null>(null);
+  const tripChannel = useRef<RealtimeChannel | null>(null);
+  const lastOfferId = useRef<string | null>(null);
+
+  const tripId = current?.trip?.id ?? null;
+  const tripStatus = current?.trip?.status ?? null;
+
+  const apply = useCallback((next: DriverCurrent) => {
+    if (next.offer && next.offer.id !== lastOfferId.current) {
+      Vibration.vibrate([0, 400, 200, 400]);
+    }
+    lastOfferId.current = next.offer?.id ?? null;
+    setCurrent(next);
+  }, []);
+
+  const refresh = useCallback(async () => {
+    const { data, error } = await supabase.rpc('driver_current');
+    if (!error && data) apply(data as DriverCurrent);
+  }, [apply]);
+
+  // ---------------------------------------------------------------- location
+  useEffect(() => {
+    if (!online) return;
+    let sub: Location.LocationSubscription | null = null;
+    let cancelled = false;
+    (async () => {
+      const perm = await Location.requestForegroundPermissionsAsync();
+      if (perm.status !== 'granted') {
+        setLocationError('Allow location so riders near you can find you.');
+        return;
+      }
+      setLocationError(null);
+      sub = await Location.watchPositionAsync(
+        { accuracy: Location.Accuracy.High, timeInterval: TICK_MS, distanceInterval: 10 },
+        (loc) => {
+          position.current = {
+            lat: loc.coords.latitude,
+            lng: loc.coords.longitude,
+            heading: loc.coords.heading ?? null,
+            accuracy: loc.coords.accuracy ?? null,
+          };
+        },
+        () => setLocationError('Your GPS is off or has no signal.'),
+      );
+      if (cancelled) sub.remove();
+    })().catch(() => setLocationError('Could not start location.'));
+    return () => {
+      cancelled = true;
+      sub?.remove();
+      position.current = null;
+      lastStored.current = 0;
+    };
+  }, [online]);
+
+  // Every few seconds: store the position when due, broadcast it when due.
+  useEffect(() => {
+    if (!online) return;
+    const id = setInterval(async () => {
+      const pos = position.current;
+      if (!pos) return;
+      const now = Date.now();
+      const policy = locationPolicy(tripStatus);
+
+      if (tripChannel.current && shouldBroadcast(policy, lastBroadcast.current, now, pos)) {
+        lastBroadcast.current = { at: now, position: { lat: pos.lat, lng: pos.lng } };
+        tripChannel.current.send({
+          type: 'broadcast',
+          event: 'location',
+          payload: { lat: pos.lat, lng: pos.lng, heading: pos.heading, at: new Date(now).toISOString() },
+        });
+      }
+
+      if (now - lastStored.current >= policy.storeEverySeconds * 1000) {
+        lastStored.current = now;
+        const { data, error } = await supabase.rpc('update_driver_location', {
+          p_lat: pos.lat,
+          p_lng: pos.lng,
+          p_heading: pos.heading,
+          p_accuracy_m: pos.accuracy,
+        });
+        if (!error && data) apply(data as DriverCurrent);
+        else lastStored.current = 0; // try again next tick
+      }
+    }, TICK_MS);
+    return () => clearInterval(id);
+  }, [online, tripStatus, apply]);
+
+  // ---------------------------------------------------------------- offers channel
+  useEffect(() => {
+    if (!online || !userId) return;
+    let channel: RealtimeChannel | null = null;
+    let cancelled = false;
+    (async () => {
+      await supabase.realtime.setAuth();
+      if (cancelled) return;
+      channel = supabase
+        .channel(`driver:${userId}`, { config: { private: true } })
+        .on('broadcast', { event: 'offer' }, () => refresh())
+        .on('broadcast', { event: 'offer_closed' }, () => refresh())
+        .subscribe((status) => setLive(status === 'SUBSCRIBED'));
+    })();
+    refresh();
+    return () => {
+      cancelled = true;
+      setLive(false);
+      if (channel) supabase.removeChannel(channel);
+    };
+  }, [online, userId, refresh]);
+
+  // ---------------------------------------------------------------- trip channel
+  useEffect(() => {
+    if (!tripId) return;
+    let channel: RealtimeChannel | null = null;
+    let cancelled = false;
+    (async () => {
+      await supabase.realtime.setAuth();
+      if (cancelled) return;
+      channel = supabase
+        .channel(`trip:${tripId}`, { config: { private: true, broadcast: { self: false } } })
+        .on('broadcast', { event: 'status' }, () => refresh())
+        .subscribe((status) => {
+          tripChannel.current = status === 'SUBSCRIBED' ? channel : null;
+        });
+    })();
+    lastBroadcast.current = null;
+    return () => {
+      cancelled = true;
+      tripChannel.current = null;
+      if (channel) supabase.removeChannel(channel);
+    };
+  }, [tripId, refresh]);
+
+  // ---------------------------------------------------------------- fallbacks
+  // Poll when Realtime is down, and whenever an offer is open so its expiry
+  // shows promptly.
+  useEffect(() => {
+    if (!online && !tripId) return;
+    if (live && !current?.offer) return;
+    const id = setInterval(refresh, FALLBACK_POLL_MS);
+    return () => clearInterval(id);
+  }, [online, tripId, live, current?.offer, refresh]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') refresh();
+    });
+    return () => sub.remove();
+  }, [refresh]);
+
+  // Load an active trip after a restart even before going online.
+  useEffect(() => {
+    if (userId) refresh();
+  }, [userId, refresh]);
+
+  // ---------------------------------------------------------------- actions
+  const respond = useCallback(
+    async (offerId: string, accept: boolean) => {
+      const { data, error } = await supabase.rpc('respond_to_offer', { p_offer_id: offerId, p_accept: accept });
+      if (error) throw new Error(messageFor(error));
+      const next = data as DriverCurrent;
+      apply(next);
+      if (accept && next.offer_gone) throw new Error('Too late: this request has gone to another driver.');
+    },
+    [apply],
+  );
+
+  const advance = useCallback(
+    async (to: TripStatus, paidBy?: PaymentMethod) => {
+      if (!tripId) return;
+      const { error } = await supabase.rpc('advance_trip', { p_trip_id: tripId, p_to: to, p_paid_by: paidBy ?? null });
+      if (error) throw new Error(messageFor(error));
+      await refresh();
+    },
+    [tripId, refresh],
+  );
+
+  const cancel = useCallback(
+    async (reason?: string) => {
+      if (!tripId) return;
+      const { error } = await supabase.rpc('cancel_trip', { p_trip_id: tripId, p_reason: reason ?? null });
+      if (error) throw new Error(messageFor(error));
+      await refresh();
+    },
+    [tripId, refresh],
+  );
+
+  const value = useMemo<DispatchState>(
+    () => ({ current, locationError, live, refresh, respond, advance, cancel, setOnline }),
+    [current, locationError, live, refresh, respond, advance, cancel],
+  );
+
+  return (
+    <DispatchContext.Provider value={value}>
+      {online || tripId ? <KeepAwake /> : null}
+      {children}
+    </DispatchContext.Provider>
+  );
+}
+
+/** Keeps the screen on while online, so location keeps flowing. */
+function KeepAwake() {
+  useKeepAwake('dispatch');
+  return null;
+}
+

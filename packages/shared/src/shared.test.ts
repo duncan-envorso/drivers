@@ -63,6 +63,8 @@ describe('verification codes', () => {
     expect(extractCode('drive k7pq2m')).toBe('K7PQ2M');
     expect(extractCode('  Drive: K7PQ2M thanks')).toBe('K7PQ2M');
     expect(extractCode('K7PQ2M')).toBe('K7PQ2M');
+    expect(extractCode('RIDE K7PQ2M')).toBe('K7PQ2M');
+    expect(extractCode('ride:K7PQ2M')).toBe('K7PQ2M');
   });
 
   it('ignores messages without a code', () => {
@@ -73,6 +75,7 @@ describe('verification codes', () => {
 
   it('builds a wa.me link', () => {
     expect(whatsAppLink('+27 21 000 0000', 'K7PQ2M')).toBe('https://wa.me/27210000000?text=DRIVE%20K7PQ2M');
+    expect(whatsAppLink('+27 21 000 0000', 'K7PQ2M', 'rider')).toBe('https://wa.me/27210000000?text=RIDE%20K7PQ2M');
   });
 });
 

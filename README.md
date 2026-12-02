@@ -2,7 +2,10 @@
 
 A free ride-hailing platform for Cape Town's outskirts. Riders pay drivers directly; the platform handles no money.
 
-This first slice is **driver onboarding**: drivers sign up with their WhatsApp number, add their vehicle and upload their documents, and an admin approves or rejects each document in the dashboard. A driver can only go online while every required document is approved and in date, and is taken offline again when one expires.
+So far it has two pieces:
+
+- **Driver onboarding.** Drivers sign up with their WhatsApp number, add their vehicle and upload their documents, and an admin approves or rejects each document in the dashboard. A driver can only go online while every required document is approved and in date, and is taken offline again when one expires.
+- **Ride booking and live tracking.** Riders book in the rider app at a fixed zone-to-zone fare. The request goes to the nearest approved, online driver, one at a time. Once a driver accepts, the rider watches the car come on a map, and the driver records how the rider paid at the end.
 
 ## Layout
 
@@ -10,7 +13,8 @@ This first slice is **driver onboarding**: drivers sign up with their WhatsApp n
 | --- | --- |
 | `apps/web` | Next.js on Vercel: the admin dashboard, the API and the WhatsApp webhook |
 | `apps/driver` | The driver app, React Native with Expo |
-| `packages/shared` | Document rules, phone and code helpers shared by both apps |
+| `apps/rider` | The rider app, React Native with Expo |
+| `packages/shared` | Document, phone, fare and tracking rules shared by the apps |
 | `supabase` | Database migrations, access rules, storage bucket and database tests |
 
 ## How onboarding works
@@ -22,13 +26,47 @@ This first slice is **driver onboarding**: drivers sign up with their WhatsApp n
 
 The rules live in the database (`supabase/migrations`), so the apps can't get around them: drivers can only see and add their own records, can't change their status or approve anything, and can only upload into their own folder.
 
+## How ride booking works
+
+1. **Fares.** An admin draws zones on [geojson.io](https://geojson.io), pastes them into **Fares** in the dashboard, and sets a fixed fare for each pair of zones. The rider sees the fare before booking and pays the driver directly in cash or by the driver's card machine.
+2. **Booking.** The rider app sets the pickup from the phone's location (or a tap on the map), the rider taps where they're going, and `request_trip` creates the trip. Riders who have no cash can ask for a driver who takes card.
+3. **Dispatch.** `dispatch_trip` offers the trip to the nearest driver who is online, approved, not on a trip and has reported a position in the last 3 minutes, within 15 km. Each driver gets 20 seconds to accept. On a decline or timeout the next nearest driver is asked. After 5 minutes without a driver the trip ends as "no drivers".
+   There's no background worker: dispatch moves forward whenever the rider app checks the trip (every 4 seconds while searching) or a driver answers. The daily job closes searches nobody is watching any more.
+4. **The trip.** The driver taps *I've arrived*, *Start trip* and, at the drop-off, *Paid cash* or *Paid by card*. Directions open in Google Maps or Waze on the driver's phone. Before pickup the rider can cancel; a driver who cancels before arriving hands the trip back to dispatch, and after arriving can cancel for a no-show.
+5. **Privacy.** Riders see the driver's first name, car and number plate; drivers see the rider's first name. Neither sees the other's phone number. Every change goes through database functions that check who is asking, and riders and drivers can only read their own trips.
+
+### Live tracking and the free Realtime allowance
+
+Supabase Realtime **broadcast** carries live updates on private channels, and row-level security on `realtime.messages` decides who may join:
+
+| Channel | Who can join | What's on it |
+| --- | --- | --- |
+| `driver:<driver id>` | that driver | new offers and withdrawn offers, sent by the database |
+| `trip:<trip id>` | the rider and the driver, while the trip is active | status changes (sent by the database) and the car's position (sent only by the trip's driver) |
+
+The free plan includes 2 million Realtime messages a month, and a broadcast counts once when it's sent plus once for each phone that receives it. To stay inside that, the driver app (rules in `packages/shared/src/trips.ts`):
+
+- doesn't use Realtime for its position while waiting for trips. It writes it to the database every 60 seconds, which is what dispatch reads.
+- broadcasts every 10 seconds while driving to the pickup, nothing while waiting at the pickup, and every 30 seconds during the ride, and skips a broadcast when the car has moved less than 25 m (with one at least every minute).
+
+That's under 200 messages for a typical trip (8 minutes to the pickup, a 17 minute ride), so 50 drivers doing 7 trips a day comes to about 1.9 million a month. Keep an eye on **Usage** in the Supabase dashboard as the pilot grows; the next step is Supabase Pro ($25 a month, 5 million messages). If Realtime drops, both apps fall back to checking the database every 10 seconds, which uses no Realtime messages.
+
+The car's route is kept in `trip_locations` (one point every 30 seconds) for safety and disputes, and points older than 90 days are deleted by the daily job.
+
+### Known limits
+
+- Location is shared only while the driver app is open; the app keeps the screen on while online. Tracking with the screen off needs background location, which needs a development build rather than Expo Go.
+- The rider map runs MapLibre with free [OpenFreeMap](https://openfreemap.org) tiles inside a WebView, so it works in Expo Go. A native MapLibre map can replace it in a development build.
+- Arrival times are a rough estimate from straight-line distance; there's no paid routing service.
+- There are no push notifications yet, so a driver has to have the app open to get requests.
+
 ## Running locally
 
 Needs Node 22, pnpm (`corepack enable`), Docker Desktop, and the Expo Go app on an Android phone (or an Android emulator).
 
 ```bash
 pnpm install
-npx supabase start          # local Postgres, Auth and Storage; applies the migrations and prints the keys
+npx supabase start          # local Postgres, Auth, Storage and Realtime; applies the migrations and sample fare zones, and prints the keys
 ```
 
 **Dashboard and API.** Copy `apps/web/.env.example` to `apps/web/.env.local`, paste the `API URL`, `anon key` and `service_role key` that `supabase start` printed, and set `WHATSAPP_BUSINESS_NUMBER`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` and `CRON_SECRET` to any values. Then:
@@ -48,13 +86,15 @@ EXPO_PUBLIC_API_URL=http://192.168.1.20:3000
 
 Then `pnpm dev:driver` and scan the QR code with Expo Go. Phone and computer must be on the same Wi-Fi.
 
+**Rider app.** Copy `apps/rider/.env.example` to `apps/rider/.env` with the same three values, then `pnpm dev:rider`. To try a whole trip you need two phones (or a phone and an Android emulator): one signed in as an approved, online driver, the other as a rider. The sample zones in `supabase/seed.sql` cover rough boxes around Mitchells Plain and Khayelitsha; in an emulator, set its location inside them (for example -34.04, 18.62) under *Extended controls → Location*.
+
 **Signing in without WhatsApp.** Enter any SA number in the app. It shows a code like `DRIVE K7PQ2M` and tries to open WhatsApp; don't send it. Instead run:
 
 ```bash
 pnpm --filter web fake-whatsapp 0821234567 K7PQ2M
 ```
 
-This sends the same signed message Meta would, and the app signs in within a few seconds.
+This sends the same signed message Meta would, and the app signs in within a few seconds. The rider app shows `RIDE K7PQ2M`; the same command works for it.
 
 **Expiring a document.** To see a driver get blocked, set a document's expiry date in the past in Supabase Studio (http://localhost:54323), then run the daily job:
 
@@ -68,17 +108,19 @@ curl -H "Authorization: Bearer <CRON_SECRET>" http://localhost:3000/api/cron/ref
 pnpm typecheck
 pnpm lint
 pnpm test       # unit tests for the shared rules and the WhatsApp sign-in
-pnpm test:db    # applies the migrations to a throwaway Postgres and tests the access rules
+pnpm test:db    # applies the migrations to a throwaway Postgres and tests the access rules, dispatch and trips
 ```
 
-CI runs all of these on every pull request.
+The database tests need PostGIS for Postgres 16 (`sudo apt-get install postgresql-16-postgis-3` on Ubuntu). CI runs all of these on every pull request.
 
 ## Deploying
 
 Everything below has a free tier. Nothing here needs a credit card except Meta, which asks for a payment method before a WhatsApp number can send messages beyond the free allowance.
 
 1. **Supabase.** Create a project in the region closest to South Africa, then `npx supabase link` and `npx supabase db push` to apply the migrations.
-2. **Vercel.** Import the repo with root directory `apps/web` and set the variables from `apps/web/.env.example`. `vercel.json` schedules the daily compliance job at 00:00 South African time.
+   Then in **Realtime → Settings**, turn off *Allow public access* so only private channels (with the rules above) can be used.
+2. **Vercel.** Import the repo with root directory `apps/web` and set the variables from `apps/web/.env.example`. `vercel.json` schedules the daily job at 00:00 South African time: it updates driver compliance, closes abandoned trip searches and trims old location trails.
 3. **WhatsApp.** In a Meta developer app, add WhatsApp, register the business number, and point the webhook at `https://<your-app>.vercel.app/api/whatsapp/webhook` with your `WHATSAPP_VERIFY_TOKEN`. Subscribe to the `messages` field.
 4. **First admin.** Create the user in Supabase (Authentication → Users → Add user), then run in the SQL editor: `update public.profiles set is_admin = true where id = (select id from auth.users where email = 'you@example.org');`
-5. **Driver app.** Set the `EXPO_PUBLIC_*` variables and build with EAS (`npx eas build -p android`).
+5. **Fares.** Sign in to the dashboard, open **Fares**, add the zones and set the fares. Nobody can book until there's at least one zone with a fare.
+6. **Apps.** Set the `EXPO_PUBLIC_*` variables in `apps/driver` and `apps/rider` and build each with EAS (`npx eas build -p android`).
