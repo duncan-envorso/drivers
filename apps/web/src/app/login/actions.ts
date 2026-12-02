@@ -3,13 +3,20 @@
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
 
-export async function signIn(_: string | null, formData: FormData): Promise<string | null> {
+export interface SignInState {
+  error: string | null;
+  email: string;
+}
+
+export async function signIn(_: SignInState, formData: FormData): Promise<SignInState> {
+  const email = String(formData.get('email') ?? '');
   const supabase = await createClient();
   const { error } = await supabase.auth.signInWithPassword({
-    email: String(formData.get('email') ?? ''),
+    email,
     password: String(formData.get('password') ?? ''),
   });
-  if (error) return 'Wrong email or password.';
+  // React clears the form after an action, so hand the email back.
+  if (error) return { error: 'Wrong email or password.', email };
   redirect('/drivers');
 }
 

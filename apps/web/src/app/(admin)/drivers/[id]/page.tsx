@@ -1,8 +1,9 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { COMPLIANCE_MESSAGES, DOCUMENT_INFO, type DriverDocument } from '@drivers/shared';
+import { DOCUMENT_INFO, type DriverDocument } from '@drivers/shared';
 import { createClient } from '@/lib/supabase/server';
 import {
+  COMPLIANCE_ADMIN_NOTE,
   COMPLIANCE_LABEL,
   DRIVER_SELECT,
   STATE_LABEL,
@@ -66,7 +67,7 @@ export default async function DriverPage({
           <div className="muted small">Status</div>
           <span className={`badge ${driver.compliance_status}`}>{COMPLIANCE_LABEL[driver.compliance_status]}</span>{' '}
           {driver.is_online && <span className="badge online">Online</span>}
-          <div className="small muted">{COMPLIANCE_MESSAGES[driver.compliance_status]}</div>
+          <div className="small muted">{COMPLIANCE_ADMIN_NOTE[driver.compliance_status]}</div>
         </div>
         <div>
           <div className="muted small">Vehicle</div>
@@ -99,8 +100,20 @@ export default async function DriverPage({
             {state.kind === 'missing' && <p className="muted">Not uploaded yet.</p>}
             {(state.kind === 'approved' || state.kind === 'expiring') && (
               <p className="small muted">
-                Valid until {formatDate(state.document.expires_on)}
-                {state.daysLeft !== null && ` (${state.daysLeft} days left)`}
+                {state.document.expires_on
+                  ? `Valid until ${formatDate(state.document.expires_on)} (${state.daysLeft} days left)`
+                  : 'No expiry date'}
+              </p>
+            )}
+            {state.kind === 'rejected' && (
+              <p className="small">
+                Rejected {formatDate(state.document.reviewed_at)}: “{state.reason}”. Waiting for the driver to upload
+                it again.
+              </p>
+            )}
+            {state.kind === 'expired' && (
+              <p className="small">
+                Expired {formatDate(state.document.expires_on)}. Waiting for the driver to upload the renewal.
               </p>
             )}
 
@@ -115,7 +128,7 @@ export default async function DriverPage({
 
             {history.length > 0 && (
               <details>
-                <summary className="small">Earlier uploads ({history.length})</summary>
+                <summary className="small">Upload history ({history.length})</summary>
                 <ul className="small">
                   {history.map((doc) => (
                     <li key={doc.id}>

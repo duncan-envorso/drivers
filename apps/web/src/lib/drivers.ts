@@ -51,6 +51,13 @@ export const COMPLIANCE_LABEL: Record<ComplianceStatus, string> = {
   approved: 'Approved',
 };
 
+export const COMPLIANCE_ADMIN_NOTE: Record<ComplianceStatus, string> = {
+  incomplete: 'Blocked: a document is missing or was rejected.',
+  expired: 'Blocked: an approved document has expired.',
+  pending_review: 'Blocked until the documents below are reviewed.',
+  approved: 'Can go online.',
+};
+
 export const STATE_LABEL: Record<DocumentState['kind'], string> = {
   missing: 'Missing',
   pending: 'Needs review',
