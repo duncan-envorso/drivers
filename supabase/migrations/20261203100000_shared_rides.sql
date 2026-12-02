@@ -155,6 +155,7 @@ declare
   remaining numeric;
   sum_d numeric;
   fixed boolean[];
+  under boolean[];
   share numeric[];
   changed boolean;
 begin
@@ -232,15 +233,22 @@ begin
       end if;
     end loop;
     exit when sum_d = 0;
+    -- Everyone under the minimum on this pass, judged on the same split.
+    under := array_fill(false, array[n]);
     for i in 1..n loop
       if not fixed[i] and remaining * greatest(p_solo[i], 1) / sum_d < p_share_min then
-        fixed[i] := true;
-        share[i] := p_share_min;
-        remaining := remaining - p_share_min;
+        under[i] := true;
         changed := true;
       end if;
     end loop;
     exit when not changed;
+    for i in 1..n loop
+      if under[i] then
+        fixed[i] := true;
+        share[i] := p_share_min;
+        remaining := remaining - p_share_min;
+      end if;
+    end loop;
   end loop;
   for i in 1..n loop
     if not fixed[i] then

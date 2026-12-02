@@ -7,6 +7,10 @@
  *
  *   idle ── Book a ride ──▶ pickup ──▶ (pickup_pick) ──▶ dropoff ──▶ (dropoff_pick)
  *        ──▶ passengers ──▶ confirm ── Book ──▶ idle, trip searching
+ *                                    └─ Share ──▶ share_confirm ── Share ──▶ idle
+ *
+ * "JOIN 1234" (or "SAAM 1234") joins a friend's shared ride from any step:
+ * the pickup is theirs, so it goes straight to the drop-off.
  *
  * "Hi" starts over and "cancel" stops a booking (or cancels a booked ride)
  * from any step. A booking left half way times out after 30 minutes, a
@@ -19,7 +23,13 @@ import {
   isActiveTrip,
   isResolvedPlace,
   MAX_PASSENGERS,
+  nameList,
+  savingPercent,
+  isRiderShare,
   type FareQuote,
+  type SharedQuote,
+  type SharedRideInvite,
+  type ShareMode,
   type Lang,
   type LatLng,
   type PaymentMethod,
@@ -28,12 +38,20 @@ import {
   type Trip,
   type TripStatus,
 } from '@drivers/shared';
-import { CANCEL_WORDS, CHAT_COPY, GREETINGS } from './copy';
+import { CANCEL_WORDS, CHAT_COPY, GREETINGS, joinCode } from './copy';
 import type { ListRow, Outgoing, ReplyButton } from './messages';
 import { activeTripMessage, replyId } from './trip-messages';
 import type { IncomingContent } from '../whatsapp';
 
-export type ChatState = 'idle' | 'pickup' | 'pickup_pick' | 'dropoff' | 'dropoff_pick' | 'passengers' | 'confirm';
+export type ChatState =
+  | 'idle'
+  | 'pickup'
+  | 'pickup_pick'
+  | 'dropoff'
+  | 'dropoff_pick'
+  | 'passengers'
+  | 'confirm'
+  | 'share_confirm';
 
 export interface Spot extends LatLng {
   name: string;
@@ -58,6 +76,10 @@ export interface ChatData {
   session?: string;
   /** The last booking, for "Try again" after no driver was found. */
   lastRoute?: { pickup: Spot; dropoff: Spot; passengers: number };
+  /** A friend's shared ride the rider is joining with its code. */
+  join?: { ride_id: string; names: string[] };
+  /** The sharing offer shown: a ride to join, or null for a new open one. */
+  share?: { ride_id: string | null; fare_cents: number };
 }
 
 export interface Conversation {
@@ -114,6 +136,30 @@ export interface ChatDeps {
       roadM: number | null;
       quotedFareCents: number;
       passengers: number;
+    },
+  ): Promise<Trip>;
+  /** The solo price and a shared ride to join, if any (rideId: a friend's ride). */
+  quoteShared(
+    riderId: string,
+    pickup: LatLng,
+    dropoff: LatLng,
+    roadM: number | null,
+    passengers: number,
+    rideId: string | null,
+  ): Promise<SharedQuote>;
+  /** A friend's shared ride by its 4-digit code. */
+  rideByCode(riderId: string, code: string): Promise<SharedRideInvite>;
+  requestSharedTrip(
+    riderId: string,
+    b: {
+      pickup: Spot;
+      dropoff: Spot;
+      needsCard: boolean;
+      roadM: number | null;
+      quotedFareCents: number;
+      passengers: number;
+      mode: ShareMode;
+      rideId: string | null;
     },
   ): Promise<Trip>;
   /** The rider's active trip, or one that ended in the last hour. */
@@ -250,10 +296,11 @@ export async function handleMessage(
       passengers: data.passengers ?? 1,
       band,
     });
+    // "cancel" still stops it, as the footer says.
     const buttons: ReplyButton[] = [
       { id: id('confirm', 'cash'), title: t().bookCash },
       { id: id('confirm', 'card'), title: t().bookCard },
-      { id: id('stop'), title: t().cancel },
+      { id: id('share'), title: t().shareRide },
     ];
     replies.push({
       kind: 'buttons',
@@ -263,21 +310,121 @@ export async function handleMessage(
     });
   };
 
+  const setQuote = (q: FareQuote, roadM: number | null) => {
+    data.quote = {
+      fare_cents: q.fare_cents,
+      distance_m: q.distance_m,
+      distance_source: q.distance_source,
+      time_band: q.time_band,
+      road_m: roadM,
+    };
+  };
+
+  const minutesText = (seconds: number) =>
+    lang === 'af' ? `${Math.max(1, Math.round(seconds / 60))} minute` : `${Math.max(1, Math.round(seconds / 60))} minutes`;
+
+  /** Share · pay cash / card, or ride alone. */
+  const shareButtons = (join: boolean): ReplyButton[] => [
+    { id: id('sconfirm', 'cash'), title: join ? t().joinCash : t().shareCash },
+    { id: id('sconfirm', 'card'), title: join ? t().joinCard : t().shareCard },
+    join ? { id: id('stop'), title: t().cancel } : { id: id('alone'), title: t().rideAlone },
+  ];
+
+  const joinQuoteMessage = (prefix?: string) => {
+    const q = data.quote!;
+    replies.push({
+      kind: 'buttons',
+      body: [
+        prefix,
+        t().joinQuote({
+          fare: formatRand(data.share!.fare_cents),
+          solo: formatRand(q.fare_cents),
+          names: nameList(data.join!.names, t().and),
+          to: data.dropoff!.name,
+          distance: formatDistance(q.distance_m),
+        }),
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+      footer: t().quoteExpires,
+      buttons: shareButtons(true),
+    });
+  };
+
+  /** Joining a friend's ride: their pickup, this rider's drop-off. */
+  const quoteJoin = async (prefix?: string): Promise<void> => {
+    const { pickup, dropoff, join } = data;
+    if (!pickup || !dropoff || !join) return startBooking();
+    const roadM = await deps.roadDistance(pickup, dropoff);
+    let q: SharedQuote;
+    try {
+      q = await deps.quoteShared(conv.riderId, pickup, dropoff, roadM, data.passengers ?? 1, join.ride_id);
+    } catch (err) {
+      if (err instanceof TripError && err.hint === 'share_gone') {
+        delete data.join;
+        return doQuote(t().shareGone);
+      }
+      throw err;
+    }
+    setQuote(q.solo, roadM);
+    if (q.share) {
+      data.share = { ride_id: q.share.ride_id, fare_cents: q.share.fare_cents };
+      data.join = { ride_id: join.ride_id, names: q.share.riders.map((r) => r.first_name) };
+      state = 'share_confirm';
+      return joinQuoteMessage(prefix);
+    }
+    // Too far off their route, or no room: offer the solo price instead.
+    delete data.join;
+    delete data.share;
+    state = 'confirm';
+    quoteMessage([prefix, q.reason === 'full' ? t().shareFull : t().shareTooFar].filter(Boolean).join('\n\n'));
+  };
+
+  /** Share · pay less: who they'd ride with and their share, or the wait for others. */
+  const offerShare = async (prefix?: string): Promise<void> => {
+    const { pickup, dropoff } = data;
+    if (!pickup || !dropoff) return startBooking();
+    const roadM = data.quote?.road_m ?? (await deps.roadDistance(pickup, dropoff));
+    const q = await deps.quoteShared(conv.riderId, pickup, dropoff, roadM, data.passengers ?? 1, null);
+    setQuote(q.solo, roadM);
+    if (q.reason === 'off' || q.reason === 'full') {
+      state = 'confirm';
+      return quoteMessage(q.reason === 'off' ? t().shareOff : t().shareTooMany(q.max_seats - 1));
+    }
+    const solo = formatRand(q.solo.fare_cents);
+    data.share = q.share
+      ? { ride_id: q.share.ride_id, fare_cents: q.share.fare_cents }
+      : { ride_id: null, fare_cents: q.solo.fare_cents };
+    state = 'share_confirm';
+    const body = q.share
+      ? t().shareMatched({
+          names: nameList(
+            q.share.riders.map((r) => r.first_name),
+            t().and,
+          ),
+          fare: formatRand(q.share.fare_cents),
+          solo,
+          pct: savingPercent(q.share.fare_cents, q.solo.fare_cents),
+        })
+      : t().shareNobody({ solo, wait: minutesText(q.wait_seconds) });
+    replies.push({
+      kind: 'buttons',
+      body: [prefix, body].filter(Boolean).join('\n\n'),
+      footer: t().quoteExpires,
+      buttons: shareButtons(false),
+    });
+  };
+
   const doQuote = async (prefix?: string): Promise<void> => {
     const { pickup, dropoff } = data;
     const passengers = data.passengers ?? 1;
     if (!pickup) return askPickup(prefix);
     if (!dropoff) return askDropoff(prefix);
+    if (data.join) return quoteJoin(prefix);
     const roadM = await deps.roadDistance(pickup, dropoff);
     try {
       const q = await deps.quote(conv.riderId, pickup, dropoff, roadM, passengers);
-      data.quote = {
-        fare_cents: q.fare_cents,
-        distance_m: q.distance_m,
-        distance_source: q.distance_source,
-        time_band: q.time_band,
-        road_m: roadM,
-      };
+      setQuote(q, roadM);
       state = 'confirm';
       quoteMessage(prefix);
     } catch (err) {
@@ -431,6 +578,92 @@ export async function handleMessage(
     }
   };
 
+  const bookShared = async (method: PaymentMethod) => {
+    const { pickup, dropoff, quote, share, join } = data;
+    if (!pickup || !dropoff || !quote || !share) return startBooking();
+    const passengers = data.passengers ?? 1;
+    try {
+      const trip = await deps.requestSharedTrip(conv.riderId, {
+        pickup,
+        dropoff,
+        needsCard: method === 'card',
+        roadM: quote.road_m,
+        quotedFareCents: share.fare_cents,
+        passengers,
+        mode: join ? 'join' : 'open',
+        rideId: join ? join.ride_id : share.ride_id,
+      });
+      data.lastRoute = { pickup, dropoff, passengers };
+      resetBooking();
+      const shared = isRiderShare(trip.shared) ? trip.shared : null;
+      const others = shared?.riders.filter((r) => !r.me).map((r) => r.first_name) ?? [];
+      replies.push({
+        kind: 'buttons',
+        body: t().bookedShared({
+          code: shared?.code ?? '',
+          names: others.length ? nameList(others, t().and) : null,
+          wait: minutesText(Math.max(0, ((shared ? Date.parse(shared.dispatch_at) : now.getTime()) - now.getTime()) / 1000)),
+        }),
+        buttons: [{ id: replyId('cancel_trip', version, trip.id), title: t().cancelRide }],
+      });
+    } catch (err) {
+      const hint = err instanceof TripError ? err.hint : null;
+      if (hint === 'active_trip') {
+        resetBooking();
+        const trip = await activeTrip();
+        say(t().alreadyBooked);
+        if (trip) showTrip(trip);
+        return;
+      }
+      if (hint === 'fare_changed' || hint === 'share_gone' || hint === 'share_full' || hint === 'share_too_far') {
+        // The ride changed since the rider looked: show them what's on offer now.
+        delete data.share;
+        if (join && hint === 'fare_changed') return quoteJoin(t().fareChanged);
+        delete data.join;
+        return join ? doQuote(t().shareGone) : offerShare(t().shareGone);
+      }
+      if (hint === 'share_off') {
+        delete data.share;
+        delete data.join;
+        state = 'confirm';
+        return quoteMessage(t().shareOff);
+      }
+      if (!(err instanceof TripError)) console.error('WhatsApp shared booking failed', err);
+      say(t().bookingFailed);
+      return join ? joinQuoteMessage() : offerShare();
+    }
+  };
+
+  /** "JOIN 1234": the friend's pickup, then where this rider is going. */
+  const joinWithCode = async (code: string) => {
+    const trip = await activeTrip();
+    if (trip) {
+      resetBooking();
+      say(t().alreadyBooked);
+      showTrip(trip);
+      return;
+    }
+    let ride: SharedRideInvite;
+    try {
+      ride = await deps.rideByCode(conv.riderId, code);
+    } catch (err) {
+      if (err instanceof TripError) {
+        say(t().codeNotFound);
+        return;
+      }
+      throw err;
+    }
+    const names = ride.riders.map((r) => r.first_name);
+    const place = (ride.pickup_note || ride.from_zone).slice(0, 120);
+    data = {
+      lastRoute: data.lastRoute,
+      session: deps.newSession(),
+      join: { ride_id: ride.ride_id, names },
+      pickup: { lat: ride.pickup.lat, lng: ride.pickup.lng, name: place },
+    };
+    askDropoff(t().joinFound(nameList(names, t().and), place));
+  };
+
   const askCancel = async () => {
     const trip = await activeTrip();
     if (!trip) {
@@ -519,6 +752,9 @@ export async function handleMessage(
       case 'confirm':
         if (data.quote && data.pickup && data.dropoff) return quoteMessage(prefix);
         return doQuote(prefix);
+      case 'share_confirm':
+        if (data.join && data.share && data.quote) return joinQuoteMessage(prefix);
+        return offerShare(prefix);
       default:
         return menu(prefix);
     }
@@ -534,8 +770,11 @@ export async function handleMessage(
 
   const c = content;
   const word = c.type === 'text' ? normaliseWord(c.text) : '';
+  const code = c.type === 'text' ? joinCode(word) : null;
 
-  if (c.type === 'text' && GREETINGS.has(word)) {
+  if (code) {
+    await joinWithCode(code);
+  } else if (c.type === 'text' && GREETINGS.has(word)) {
     await menu(timedOut ? t().timedOut : undefined);
   } else if (c.type === 'text' && CANCEL_WORDS.has(word)) {
     if (state !== 'idle') {
@@ -586,6 +825,13 @@ export async function handleMessage(
       await doQuote();
     } else if (r.action === 'confirm' && state === 'confirm') {
       await book(r.arg === 'card' ? 'card' : 'cash');
+    } else if (r.action === 'share' && state === 'confirm') {
+      await offerShare();
+    } else if (r.action === 'alone' && state === 'share_confirm') {
+      delete data.share;
+      await doQuote();
+    } else if (r.action === 'sconfirm' && state === 'share_confirm') {
+      await bookShared(r.arg === 'card' ? 'card' : 'cash');
     } else {
       await reprompt();
     }
@@ -614,7 +860,8 @@ export async function handleMessage(
     }
   }
 
-  const minutes = state === 'idle' ? null : state === 'confirm' ? QUOTE_MINUTES : BOOKING_MINUTES;
+  const minutes =
+    state === 'idle' ? null : state === 'confirm' || state === 'share_confirm' ? QUOTE_MINUTES : BOOKING_MINUTES;
   return {
     conversation: {
       ...conv,

@@ -55,6 +55,8 @@ select test.eq((select bool_and(share_cents * 100 <= s * 80) from plan p
                 join unnest(array[5600, 3200, 7400, 4400]) with ordinality u(s, i) on u.i = p.idx), true,
                'four riders each pay under 80% of riding alone');
 select test.eq((select bool_and(share_cents >= 2000) from plan), true, 'nobody pays under the smallest share');
+select test.eq((select count(*) from plan where share_cents = 2000), 1::bigint,
+               'only the rider under the smallest share is raised to it');
 select test.eq((select max(total_cents) = sum(share_cents) from plan), true, 'the driver gets every share');
 select test.eq((select share_cents from public.share_plan(array[public.make_point(-33.0, 18.02)], array[2000],
                   array[2], array[4200], 2000, 600, 3000, 1, 1000, 2000, 1000)), 4200,

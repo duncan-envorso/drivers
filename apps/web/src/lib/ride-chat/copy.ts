@@ -63,7 +63,7 @@ const en = {
   bookCash: 'Book · pay cash',
   bookCard: 'Book · pay card',
   cancel: 'Cancel',
-  quoteExpires: 'This price holds for 10 minutes.',
+  quoteExpires: 'Price holds 10 min. Reply cancel to stop.',
   fareChanged: 'The price changed since we worked it out. Here’s the new one.',
   quoteFailed: 'We couldn’t get a price just now. Try again in a minute.',
   tryAgain: 'Try again',
@@ -130,6 +130,54 @@ const en = {
     no_drivers: 'No driver',
   },
 
+  // Shared rides
+  shareRide: 'Share · pay less',
+  shareCash: 'Share · pay cash',
+  shareCard: 'Share · pay card',
+  rideAlone: 'Ride alone',
+  joinCash: 'Join · pay cash',
+  joinCard: 'Join · pay card',
+  and: 'and',
+  shareMatched: (p: { names: string; fare: string; solo: string; pct: number }) =>
+    [
+      `*Share with ${p.names}: ${p.fare}* instead of ${p.solo} alone. You save ${p.pct}%.`,
+      '',
+      'Same pickup, each to your own stop, in the best order for everyone. Only first names are shared.',
+    ].join('\n'),
+  shareNobody: (p: { solo: string; wait: string }) =>
+    [
+      'Nobody is going your way just yet.',
+      '',
+      `Book to share and we look for others for ${p.wait}. Your price drops as people join. If nobody does, you ride alone for ${p.solo}.`,
+    ].join('\n'),
+  shareOff: 'Shared rides are switched off right now.',
+  shareTooMany: (max: number) => `Shared rides take up to ${max} people.`,
+  shareTooFar: 'Your stop is too far off that ride’s route to share, so here’s the price to ride alone.',
+  shareFull: 'That ride is full, so here’s the price to ride alone.',
+  shareGone: 'That shared ride has just left. Here’s what’s available now.',
+  joinFound: (names: string, place: string) => `You’re joining ${names}’s ride from *${place}*.`,
+  joinQuote: (p: { fare: string; solo: string; names: string; to: string; distance: string }) =>
+    [
+      `*${p.fare}* · your share`,
+      '',
+      `With: ${p.names}`,
+      `To: ${p.to}`,
+      p.distance,
+      '',
+      `Riding alone would be ${p.solo}. Your price can only go down from here.`,
+    ].join('\n'),
+  codeNotFound: 'No ride is waiting with that code. Check the 4 numbers with your friend.',
+  bookedShared: (p: { code: string; names: string | null; wait: string }) =>
+    [
+      p.names
+        ? `*Booked to share with ${p.names}.* We’ll message you when a driver says yes.`
+        : `*Booked to share.* We look for others going your way for ${p.wait}, then find a driver. If nobody joins, you ride alone at the price you saw.`,
+      '',
+      `Friends can join too: they send *JOIN ${p.code}* to this number.`,
+    ].join('\n'),
+  shareWaiting: (code: string) =>
+    `We’re waiting for others to join your ride, then we’ll find a driver. Friends can send *JOIN ${code}* to join.`,
+
   // Sign-in codes
   codeDidntWork: 'That code didn’t work. It may have expired. Get a new one in the Hamba app and send it again.',
 };
@@ -186,7 +234,7 @@ const af: ChatCopy = {
   bookCash: 'Bespreek · kontant',
   bookCard: 'Bespreek · kaart',
   cancel: 'Kanselleer',
-  quoteExpires: 'Dié prys hou vir 10 minute.',
+  quoteExpires: 'Prys hou 10 min. Antwoord kanselleer om te stop.',
   fareChanged: 'Die prys het verander. Hier is die nuwe een.',
   quoteFailed: 'Ons kon nie nou ʼn prys kry nie. Probeer weer oor ʼn minuut.',
   tryAgain: 'Probeer weer',
@@ -250,6 +298,53 @@ const af: ChatCopy = {
     no_drivers: 'Geen driver',
   },
 
+  shareRide: 'Deel · betaal minder',
+  shareCash: 'Deel · kontant',
+  shareCard: 'Deel · kaart',
+  rideAlone: 'Ry alleen',
+  joinCash: 'Kom by · kontant',
+  joinCard: 'Kom by · kaart',
+  and: 'en',
+  shareMatched: (p) =>
+    [
+      `*Deel met ${p.names}: ${p.fare}* in plaas van ${p.solo} alleen. Jy spaar ${p.pct}%.`,
+      '',
+      'Dieselfde oplaaiplek, elkeen na sy eie stop, in die beste volgorde vir almal. Net voorname word gedeel.',
+    ].join('\n'),
+  shareNobody: (p) =>
+    [
+      'Niemand gaan nou al jou kant toe nie.',
+      '',
+      `Bespreek om te deel en ons soek ${p.wait} lank vir ander. Jou prys sak soos mense bykom. As niemand bykom nie, ry jy alleen vir ${p.solo}.`,
+    ].join('\n'),
+  shareOff: 'Gedeelde ritte is nou af.',
+  shareTooMany: (max) => `Gedeelde ritte vat tot ${max} mense.`,
+  shareTooFar: 'Jou stop is te ver van daai rit se roete af om te deel, so hier is die prys om alleen te ry.',
+  shareFull: 'Daai rit is vol, so hier is die prys om alleen te ry.',
+  shareGone: 'Daai gedeelde rit is net weg. Hier is wat nou beskikbaar is.',
+  joinFound: (names, place) => `Jy ry saam met ${names} van *${place}* af.`,
+  joinQuote: (p) =>
+    [
+      `*${p.fare}* · jou deel`,
+      '',
+      `Saam met: ${p.names}`,
+      `Na: ${p.to}`,
+      p.distance,
+      '',
+      `Alleen sou dit ${p.solo} wees. Jou prys kan van nou af net sak.`,
+    ].join('\n'),
+  codeNotFound: 'Geen rit wag met daai kode nie. Kyk weer na die 4 syfers by jou vriend.',
+  bookedShared: (p) =>
+    [
+      p.names
+        ? `*Bespreek om saam met ${p.names} te ry.* Ons laat weet jou sodra ʼn driver ja sê.`
+        : `*Bespreek om te deel.* Ons soek ${p.wait} lank vir ander wat jou kant toe gaan, dan kry ons ʼn driver. As niemand bykom nie, ry jy alleen teen die prys wat jy gesien het.`,
+      '',
+      `Vriende kan ook bykom: hulle stuur *SAAM ${p.code}* na dié nommer.`,
+    ].join('\n'),
+  shareWaiting: (code) =>
+    `Ons wag vir ander om by jou rit aan te sluit, dan kry ons ʼn driver. Vriende kan *SAAM ${code}* stuur om by te kom.`,
+
   codeDidntWork:
     'Daai kode het nie gewerk nie. Dit het dalk verval. Kry ʼn nuwe een in die Hamba-app en stuur dit weer.',
 };
@@ -261,6 +356,12 @@ export const GREETINGS = new Set([
   'hi', 'hello', 'hey', 'hallo', 'hullo', 'howzit', 'heita', 'molo', 'sawubona', 'menu', 'start', 'book', 'ride',
   'bespreek', 'goeiemore', 'middag', 'naand',
 ]);
+
+/** "JOIN 1234" or "SAAM 1234": join a friend's shared ride. Gives the code. */
+export function joinCode(word: string): string | null {
+  const m = /^(?:join|saam|sluit aan)\s*(\d{4})$/.exec(word);
+  return m ? m[1]! : null;
+}
 
 /** Words that stop a booking, or cancel a booked ride, in any step. */
 export const CANCEL_WORDS = new Set(['cancel', 'stop', 'kanselleer', 'quit', 'exit', 'end', 'los', 'los dit']);

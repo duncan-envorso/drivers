@@ -125,16 +125,16 @@ export function sharePlan(
   for (;;) {
     weight = riders.reduce((s, r, k) => (fixed[k] ? s : s + Math.max(r.soloCents, 1)), 0);
     if (weight === 0) break;
-    let changed = false;
-    riders.forEach((r, k) => {
-      if (!fixed[k] && (remaining * Math.max(r.soloCents, 1)) / weight < p.share_min_cents) {
-        fixed[k] = true;
-        share[k] = p.share_min_cents;
-        remaining -= p.share_min_cents;
-        changed = true;
-      }
-    });
-    if (!changed) break;
+    // Everyone under the minimum on this pass, judged on the same split.
+    const under = riders
+      .map((r, k) => k)
+      .filter((k) => !fixed[k] && (remaining * Math.max(riders[k]!.soloCents, 1)) / weight < p.share_min_cents);
+    if (under.length === 0) break;
+    for (const k of under) {
+      fixed[k] = true;
+      share[k] = p.share_min_cents;
+      remaining -= p.share_min_cents;
+    }
   }
   riders.forEach((r, k) => {
     if (!fixed[k]) share[k] = (Math.max(remaining, 0) * Math.max(r.soloCents, 1)) / weight;

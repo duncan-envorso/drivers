@@ -123,6 +123,16 @@ describe('shared rides', () => {
     expect(shareWithinCap(plan, riders, 80)).toBe(true);
   });
 
+  it('gives the starting prices example from the README', () => {
+    const start = { ...p, base_fare_cents: 2000, per_km_cents: 600 };
+    const four = at.map((d) => ({ distanceM: d, soloCents: fareCents(d, start) }));
+    const plan = sharePlan(four, (a, b) => Math.abs(at[a]! - at[b]!), start);
+    expect(four.map((r) => r.soloCents)).toEqual([3200, 4400, 5600, 7400]);
+    // Only the first is under the R20 smallest share; the rest split what's left.
+    expect(plan.shares).toEqual([2000, 2100, 2700, 3600]);
+    expect(plan.totalCents).toBe(10_400);
+  });
+
   it('finds the shortest order whatever order riders booked in', () => {
     const muddled = [2, 0, 3, 1];
     const plan = sharePlan(

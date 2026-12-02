@@ -2,10 +2,11 @@
 
 A free ride-hailing platform for Cape Town's outskirts, starting in Atlantis. Riders pay drivers directly; the platform handles no money.
 
-So far it has three pieces:
+So far it has four pieces:
 
 - **Driver onboarding.** Drivers sign up with their WhatsApp number, add their vehicle and upload their documents, and an admin approves or rejects each document in the dashboard. A driver can only go online while every required document is approved and in date, and is taken offline again when one expires.
 - **Ride booking and live tracking.** Riders book in the rider app at a price set by road distance and fixed when they book. The request goes to the nearest approved, online driver, one at a time. Once a driver accepts, the rider watches the car come on a map, and the driver records how the rider paid at the end.
+- **Shared rides.** Riders picked up at the same place ride together, each to their own stop, and each pays less than riding alone. Strangers going the same way are matched only if they choose to share, and see who they'd ride with (first names) and their share before booking; friends join each other's ride with a 4-digit code.
 - **Booking on WhatsApp.** Riders without the app chat with the Hamba number: pickup, drop-off, how many people, then the fixed price and *Book*. It's the same trip, price and dispatch as the app, and the rider gets the driver's name, car and plate, a live tracking link and updates through to the fare at drop-off.
 
 ## Brand
@@ -72,6 +73,18 @@ The car's route is kept in `trip_locations` (one point every 30 seconds) for saf
 - The rider map runs MapLibre with free [OpenFreeMap](https://openfreemap.org) tiles inside a WebView, so it works in Expo Go. A native MapLibre map can replace it in a development build.
 - Arrival times are a rough estimate from straight-line distance; there's no paid routing service.
 - There are no push notifications yet, so a driver has to have the app open to get requests.
+
+## Shared rides
+
+Several riders picked up at the same place (say four leaving the gym) ride together. Each is dropped at their own stop, each pays less than riding alone, and the driver earns more per kilometre than on a solo trip.
+
+1. **Choosing to share.** On *Check your ride* the rider picks *Ride alone*, *Share with others going my way* or *Ride with friends*. On WhatsApp the price message has *Share · pay less*.
+   - **Strangers** are matched only when the rider chooses to share. Before booking they see who's already in the ride (first names only, never numbers or addresses) and their share. If nobody is going their way, they start a new ride: it waits up to 2 minutes for others (a setting), then asks a driver, and if nobody joined they ride alone at the solo price they were shown. "The same place" means pickups within 250 m.
+   - **Friends**: the first rider gets a 4-digit code and shares it. Friends tap *Got a ride code? Join a friend* in the app, or send `JOIN 1234` (`SAAM 1234`) on WhatsApp, and choose their own drop-off; the pickup is the first rider's. Strangers are never matched into a friends' ride. It waits up to 10 minutes, or until the first rider taps *Find a driver now*.
+2. **The split** (`share_plan` in the `shared_rides` migration, mirrored by `sharePlan` in `packages/shared/src/pricing.ts`). The drop-offs go in the shortest order: the first leg is that rider's own charged distance, legs between drop-offs are the straight line × 1.3. The driver is paid (base + rate × route km) × any night or busy-time rate, at least the minimum, plus a charge for each stop after the first and for extra passengers. That total is split in proportion to what each rider would pay alone, so everyone saves the same percentage, and nobody pays less than the smallest share. At the starting prices (R20 plus R6 a km, at least R30) with R10 a stop and a R20 smallest share, four riders going 2, 4, 6 and 9 km along one road pay R20, R21, R27 and R36 instead of R32, R44, R56 and R74, and the driver collects R104 for 9 km. The Fares page works out this example for the current settings.
+3. **Fair to everyone.** A rider can join only if nobody already in the ride would pay more than they agreed to, and everyone pays at most 80% of riding alone (a setting). A stop far off the route therefore isn't matched; with a code, the rider is told to book their own ride. When someone leaves before pickup, the others keep the lower of their old and new share: a price never goes up. Prices are fixed when the driver accepts.
+4. **Dispatch.** Each rider has their own trip, fare, tracking link and WhatsApp updates; the trips point at one `shared_rides` row. Dispatch offers only the first rider's trip, showing the driver every stop and the total. Accepting it accepts everyone; *I've arrived* and *Start trip* move everyone together; the driver can mark one rider as not here and the others still ride. Each drop-off is completed on its own, with how that rider paid, and the driver app moves on to the next stop. The car's position is broadcast on every rider's trip channel and its trail kept on every rider's trip.
+5. **Settings** are on the dashboard's **Fares** page under *Shared rides*: on or off, the charge per extra stop, the smallest share, the cap as a percentage of riding alone, the most people in one ride (4) and the wait for strangers. The trips page marks shared trips with their code and what the rider would have paid alone.
 
 ## Booking on WhatsApp
 
