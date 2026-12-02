@@ -2,3 +2,4 @@ export * from './documents';
 export * from './phone';
 export * from './verification';
 export * from './trips';
+export * from './zones';

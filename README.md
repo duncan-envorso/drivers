@@ -28,7 +28,7 @@ The rules live in the database (`supabase/migrations`), so the apps can't get ar
 
 ## How ride booking works
 
-1. **Fares.** An admin draws zones on [geojson.io](https://geojson.io), pastes them into **Fares** in the dashboard, and sets a fixed fare for each pair of zones. The rider sees the fare before booking and pays the driver directly in cash or by the driver's card machine.
+1. **Fares.** An admin draws zones on the map under **Fares** in the dashboard (clicking round the edge; pasting GeoJSON from [geojson.io](https://geojson.io) also works) and sets a fixed fare for each pair of zones. The rider sees the fare before booking and pays the driver directly in cash or by the driver's card machine.
 2. **Booking.** The rider app sets the pickup from the phone's location (or a tap on the map), the rider taps where they're going, and `request_trip` creates the trip. Riders who have no cash can ask for a driver who takes card.
 3. **Dispatch.** `dispatch_trip` offers the trip to the nearest driver who is online, approved, not on a trip and has reported a position in the last 3 minutes, within 15 km. Each driver gets 20 seconds to accept. On a decline or timeout the next nearest driver is asked. After 5 minutes without a driver the trip ends as "no drivers".
    There's no background worker: dispatch moves forward whenever the rider app checks the trip (every 4 seconds while searching) or a driver answers. The daily job closes searches nobody is watching any more.

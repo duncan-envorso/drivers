@@ -38,9 +38,13 @@ select test.fails($$insert into public.fare_rules values (gen_random_uuid(), gen
 
 select test.as_user('a2000000-0000-0000-0000-000000000001');
 select test.fails($$select public.admin_save_zone(null, 'Bad', '{"type":"Point","coordinates":[18.6,-34.0]}')$$,
-                  'single closed shape', 'a zone must be a polygon');
+                  'has to be an area', 'a zone must be a polygon');
 select test.fails($$select public.admin_save_zone(null, 'Bad', '{"nope":1}')$$,
-                  'valid GeoJSON', 'nonsense GeoJSON is refused');
+                  'couldn''t be read', 'nonsense GeoJSON is refused');
+select test.fails($$select public.admin_save_zone(null, 'Bowtie', '{"type":"Polygon","coordinates":[[[18.5,-34],[18.6,-34.1],[18.6,-34],[18.5,-34.1],[18.5,-34]]]}')$$,
+                  'crosses over itself', 'a self-crossing outline is refused');
+select test.fails($$select public.admin_save_zone(null, 'X', '{"type":"Polygon","coordinates":[[[18.5,-34],[18.6,-34.1],[18.6,-34],[18.5,-34]]]}')$$,
+                  '2 to 60', 'a zone needs a name');
 select public.admin_save_zone(null, 'West',
   '{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"Polygon","coordinates":[[[18.56,-34.06],[18.64,-34.06],[18.64,-34.02],[18.56,-34.02],[18.56,-34.06]]]}}]}');
 select public.admin_save_zone(null, 'East',
@@ -51,6 +55,14 @@ select public.admin_set_fare((select id from public.fare_zones where name = 'Wes
                              (select id from public.fare_zones where name = 'West'), 2500);
 select test.eq((select count(*) from public.fare_rules), 3::bigint, 'fares are stored both ways');
 select test.eq(jsonb_array_length(public.admin_zones()), 2, 'admin lists zones');
+select test.fails($$select public.admin_save_zone(null, 'west', '{"type":"Polygon","coordinates":[[[18.5,-34],[18.6,-34.1],[18.6,-34],[18.5,-34]]]}')$$,
+                  'already a zone called', 'zone names are unique, ignoring case');
+select public.admin_save_zone(null, 'Spare', '{"type":"Polygon","coordinates":[[[19.5,-34],[19.6,-34.1],[19.6,-34],[19.5,-34]]]}');
+select public.admin_set_fare((select id from public.fare_zones where name = 'Spare'),
+                             (select id from public.fare_zones where name = 'West'), 9900);
+select public.admin_delete_zone((select id from public.fare_zones where name = 'Spare'));
+select test.eq((select count(*) from public.fare_zones where name = 'Spare'), 0::bigint, 'an unused zone can be deleted');
+select test.eq((select count(*) from public.fare_rules where price_cents = 9900), 0::bigint, 'its fares go with it');
 select test.eq((public.admin_zones() -> 0 ->> 'area_km2')::numeric > 10, true, 'zone area is worked out');
 
 -- ---------------------------------------------------------------- quotes
@@ -294,7 +306,11 @@ select test.eq((select count(*) from public.trip_offers where status = 'pending'
 select test.as_user('a2000000-0000-0000-0000-000000000001');
 select test.eq(jsonb_array_length(public.admin_trips()) >= 4, true, 'admin lists trips');
 select test.eq((public.admin_trips() -> -1 -> 'rider' ->> 'phone'), '+27840000001', 'admin sees phone numbers');
+select test.fails($$select public.admin_delete_zone((select id from public.fare_zones where name = 'West'))$$,
+                  'Pause it instead', 'a zone with trips cannot be deleted');
 select test.as_user('e1000000-0000-0000-0000-000000000001');
+select test.fails($$select public.admin_delete_zone((select id from public.fare_zones where name = 'West'))$$,
+                  'only admins', 'riders cannot delete zones');
 select test.fails($$select public.admin_trips()$$, 'only admins', 'riders cannot list all trips');
 select test.fails($$select public.close_stale_trips()$$, 'permission denied', 'apps cannot run the cleanup job');
 select test.fails($$select public.dispatch_trip(gen_random_uuid())$$, 'permission denied',

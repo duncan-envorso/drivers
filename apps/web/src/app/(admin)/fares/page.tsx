@@ -1,6 +1,8 @@
 import { createClient } from '@/lib/supabase/server';
-import { geojsonIoLink, type AdminZone } from '@/lib/trips';
-import { saveFares, saveZone } from './actions';
+import { SectionBoundary } from '@/components/section-boundary';
+import type { AdminZone } from '@/lib/trips';
+import { saveFares } from './actions';
+import { ZoneEditor } from './zone-editor';
 
 const randsText = (cents: number | undefined) =>
   cents === undefined ? '' : Number.isInteger(cents / 100) ? String(cents / 100) : (cents / 100).toFixed(2);
@@ -93,86 +95,10 @@ export default async function FaresPage({
 
       <section className="card">
         <h2>Zones</h2>
-        {zones.length > 0 && (
-          <div className="table-wrap" style={{ marginBottom: 16 }}>
-            <table>
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th>Size</th>
-                  <th>Status</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {zones.map((z) => (
-                  <tr key={z.id}>
-                    <td>
-                      <details>
-                        <summary>{z.name}</summary>
-                        <ZoneForm zone={z} />
-                      </details>
-                    </td>
-                    <td>{z.area_km2} km²</td>
-                    <td>
-                      <span className={`badge ${z.active ? 'approved' : 'missing'}`}>
-                        {z.active ? 'Active' : 'Paused'}
-                      </span>
-                    </td>
-                    <td>
-                      <a href={geojsonIoLink(z.geojson)} target="_blank" rel="noreferrer">
-                        View on map
-                      </a>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        <h2>Add a zone</h2>
-        <p className="muted small">
-          Draw the area on{' '}
-          <a href="https://geojson.io" target="_blank" rel="noreferrer">
-            geojson.io
-          </a>{' '}
-          with the polygon tool, then copy everything in the JSON panel on the right and paste it here. Where zones
-          overlap, the smaller one wins.
-        </p>
-        <ZoneForm />
+        <SectionBoundary label="The zone editor">
+          <ZoneEditor zones={zones} />
+        </SectionBoundary>
       </section>
     </>
-  );
-}
-
-function ZoneForm({ zone }: { zone?: AdminZone }) {
-  return (
-    <form action={saveZone} className="grid" style={{ gridTemplateColumns: '1fr', marginTop: 8 }}>
-      {zone && <input type="hidden" name="id" value={zone.id} />}
-      <div className="field">
-        <label htmlFor={`name-${zone?.id ?? 'new'}`}>Name riders see</label>
-        <input id={`name-${zone?.id ?? 'new'}`} name="name" defaultValue={zone?.name} required maxLength={60} />
-      </div>
-      <div className="field">
-        <label htmlFor={`geojson-${zone?.id ?? 'new'}`}>Shape (GeoJSON)</label>
-        <textarea
-          id={`geojson-${zone?.id ?? 'new'}`}
-          name="geojson"
-          required
-          rows={zone ? 4 : 6}
-          defaultValue={zone ? JSON.stringify(zone.geojson) : undefined}
-          placeholder='{"type": "FeatureCollection", "features": [ ... ] }'
-        />
-      </div>
-      <label>
-        <input type="checkbox" name="active" defaultChecked={zone?.active ?? true} /> Riders can book trips here
-      </label>
-      <div>
-        <button className="primary" type="submit">
-          {zone ? 'Save zone' : 'Add zone'}
-        </button>
-      </div>
-    </form>
   );
 }

@@ -1,8 +1,15 @@
 'use server';
 
+import { normaliseZoneShape } from '@drivers/shared';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
+
+export interface ZoneResult {
+  ok: boolean;
+  message: string;
+  id?: string;
+}
 
 function back(error?: string, saved?: string): never {
   revalidatePath('/fares');
@@ -10,29 +17,49 @@ function back(error?: string, saved?: string): never {
   redirect(`/fares${saved ? `?saved=${encodeURIComponent(saved)}` : ''}`);
 }
 
-export async function saveZone(formData: FormData) {
-  const id = String(formData.get('id') ?? '') || null;
-  const name = String(formData.get('name') ?? '').trim();
-  const raw = String(formData.get('geojson') ?? '').trim();
-  const active = formData.get('active') === 'on';
-  if (!name) back('Give the zone a name.');
-
-  let geojson: unknown;
+/**
+ * Called straight from the zone editor. Returns a result instead of
+ * redirecting or throwing, so a bad shape shows as a message on the page.
+ */
+export async function saveZone(input: {
+  id: string | null;
+  name: string;
+  shape: unknown;
+  active: boolean;
+}): Promise<ZoneResult> {
   try {
-    geojson = JSON.parse(raw);
-  } catch {
-    back('The shape isn’t valid GeoJSON. Copy it from geojson.io again.');
-  }
+    const name = String(input?.name ?? '').trim();
+    if (name.length < 2) return { ok: false, message: 'Give the zone a name riders will recognise.' };
+    const shape = normaliseZoneShape(input?.shape);
+    if (!shape.ok) return { ok: false, message: shape.error };
 
-  const supabase = await createClient();
-  const { error } = await supabase.rpc('admin_save_zone', {
-    p_id: id,
-    p_name: name,
-    p_geojson: geojson,
-    p_active: active,
-  });
-  if (error) back(error.message);
-  back(undefined, `Saved ${name}.`);
+    const supabase = await createClient();
+    const { data, error } = await supabase.rpc('admin_save_zone', {
+      p_id: input.id || null,
+      p_name: name,
+      p_geojson: shape.shape,
+      p_active: input.active !== false,
+    });
+    if (error) return { ok: false, message: error.message };
+    revalidatePath('/fares');
+    return { ok: true, message: `Saved ${name}.`, id: data as string };
+  } catch (e) {
+    console.error('saveZone failed', e);
+    return { ok: false, message: 'Something went wrong saving the zone. Reload the page and try again.' };
+  }
+}
+
+export async function deleteZone(id: string): Promise<ZoneResult> {
+  try {
+    const supabase = await createClient();
+    const { error } = await supabase.rpc('admin_delete_zone', { p_id: id });
+    if (error) return { ok: false, message: error.message };
+    revalidatePath('/fares');
+    return { ok: true, message: 'Zone deleted.' };
+  } catch (e) {
+    console.error('deleteZone failed', e);
+    return { ok: false, message: 'Something went wrong deleting the zone. Reload the page and try again.' };
+  }
 }
 
 /** Fares are typed in rands, e.g. 40 or 42.50. Blank removes the fare. */
