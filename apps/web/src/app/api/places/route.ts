@@ -1,11 +1,16 @@
-import { cleanQuery, parsePhoton, photonUrl } from '@drivers/shared';
+import { cleanQuery, needsGoogle, parsePhoton, photonUrl, type Place, type PlaceSuggestion } from '@drivers/shared';
 import { NextResponse } from 'next/server';
+import { cleanSession, googleAutocomplete, googleKey } from '@/lib/google-places';
 
 /**
  * Place search for the rider app: GET /api/places?q=atlantis+mall&lat=-33.57&lng=18.49
+ * with the app's search session in the X-Search-Session header.
  *
- * Asks Photon, a free OpenStreetMap geocoder, and keeps each answer in
- * Vercel's CDN for a day, so repeated searches don't reach Photon at all.
+ * Asks Photon, a free OpenStreetMap geocoder, first. When the search starts
+ * with a house number Photon doesn't know, or Photon finds nothing, Google
+ * Places is asked too (if GOOGLE_MAPS_API_KEY is set) and its suggestions
+ * come first. Photon-only answers stay in Vercel's CDN for a day; answers
+ * with Google results aren't cached, as Google's terms require.
  * Photon is run by komoot for light use with no guarantee; if it gets slow
  * or refuses us, run our own Photon and change PHOTON_URL in
  * packages/shared/src/places.ts.
@@ -22,23 +27,46 @@ export async function GET(request: Request) {
     url.searchParams.has('lat') && url.searchParams.has('lng') && Number.isFinite(lat) && Number.isFinite(lng)
       ? { lat, lng }
       : null;
+  const session = cleanSession(request.headers.get('x-search-session'));
 
+  let photon: Place[] = [];
+  let photonFailed = false;
   try {
     const res = await fetch(photonUrl(q, near), {
       headers: { 'User-Agent': 'drivers-ride-app/1.0 (place search)' },
       signal: AbortSignal.timeout(6000),
     });
     if (!res.ok) throw new Error(`Photon answered ${res.status}`);
-    const places = parsePhoton(await res.json());
-    return NextResponse.json(
-      { places },
-      { headers: { 'Cache-Control': 'public, s-maxage=86400, stale-while-revalidate=604800' } },
-    );
+    photon = parsePhoton(await res.json());
   } catch (err) {
     console.error('place search failed', err);
+    photonFailed = true;
+  }
+
+  // Asked whether or not Google is set up, so a Photon-only answer that
+  // should have had Google results is never cached.
+  const wantsGoogle = needsGoogle(q, photon);
+  let google: PlaceSuggestion[] = [];
+  if (wantsGoogle && googleKey() && session) {
+    try {
+      google = await googleAutocomplete(q, near, session);
+    } catch (err) {
+      console.error('google place search failed', err);
+    }
+  }
+
+  if (photonFailed && google.length === 0) {
     return NextResponse.json(
       { places: [], error: 'Search isn’t working right now. Tap the map to set the place instead.' },
-      { status: 502 },
+      { status: 502, headers: { 'Cache-Control': 'no-store' } },
     );
   }
+  return NextResponse.json(
+    { places: [...google, ...photon] },
+    {
+      headers: {
+        'Cache-Control': wantsGoogle ? 'no-store' : 'public, s-maxage=86400, stale-while-revalidate=604800',
+      },
+    },
+  );
 }

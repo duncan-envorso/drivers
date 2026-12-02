@@ -1,11 +1,32 @@
-import { addRecentPlace, cleanQuery, type LatLng, type Place } from '@drivers/shared';
+import {
+  addRecentPlace,
+  cleanQuery,
+  isResolvedPlace,
+  type LatLng,
+  type Place,
+  type PlaceSuggestion,
+} from '@drivers/shared';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const base = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:3000';
 const RECENT_KEY = 'recent-places';
 
+/** One per search box: Google bills the typing and the final pick as one session. */
+export function newSearchSession(): string {
+  const hex = () =>
+    Math.floor(Math.random() * 0x10000)
+      .toString(16)
+      .padStart(4, '0');
+  return `${hex()}${hex()}-${hex()}-${hex()}-${hex()}-${hex()}${hex()}${hex()}`;
+}
+
 /** Places matching what the rider typed, nearest first. Throws with a message to show. */
-export async function searchPlaces(query: string, near: LatLng | null, signal?: AbortSignal): Promise<Place[]> {
+export async function searchPlaces(
+  query: string,
+  near: LatLng | null,
+  session: string,
+  signal?: AbortSignal,
+): Promise<PlaceSuggestion[]> {
   const q = cleanQuery(query);
   if (!q) return [];
   const params = new URLSearchParams({ q });
@@ -16,14 +37,32 @@ export async function searchPlaces(query: string, near: LatLng | null, signal?: 
   }
   let res: Response;
   try {
-    res = await fetch(`${base}/api/places?${params}`, { signal });
+    res = await fetch(`${base}/api/places?${params}`, { signal, headers: { 'X-Search-Session': session } });
   } catch (e) {
     if (signal?.aborted) throw e;
     throw new Error('No connection. Check your data, or tap the map to set the place.');
   }
-  const data = (await res.json().catch(() => ({}))) as { places?: Place[]; error?: string };
+  const data = (await res.json().catch(() => ({}))) as { places?: PlaceSuggestion[]; error?: string };
   if (!res.ok) throw new Error(data.error ?? 'Search isn’t working right now. Tap the map instead.');
   return data.places ?? [];
+}
+
+/** A picked result with its position; Google results are looked up first. */
+export async function resolvePlace(s: PlaceSuggestion, session: string): Promise<Place> {
+  if (isResolvedPlace(s)) return s;
+  let res: Response;
+  try {
+    res = await fetch(`${base}/api/places/details?id=${encodeURIComponent(s.googlePlaceId ?? '')}`, {
+      headers: { 'X-Search-Session': session },
+    });
+  } catch {
+    throw new Error('No connection. Check your data, or tap the map to set the place.');
+  }
+  const data = (await res.json().catch(() => ({}))) as { lat?: number; lng?: number; error?: string };
+  if (!res.ok || typeof data.lat !== 'number' || typeof data.lng !== 'number') {
+    throw new Error(data.error ?? 'Couldn’t find that place on the map. Tap the map instead.');
+  }
+  return { id: s.id, name: s.name, detail: s.detail, lat: data.lat, lng: data.lng };
 }
 
 export async function loadRecentPlaces(): Promise<Place[]> {
