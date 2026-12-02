@@ -96,3 +96,90 @@ export const MAX_RECENT_PLACES = 6;
 export function addRecentPlace(recent: Place[], place: Place): Place[] {
   return [place, ...recent.filter((p) => p.id !== place.id)].slice(0, MAX_RECENT_PLACES);
 }
+
+// ---------------------------------------------------------------------------
+// Google as a fallback. OpenStreetMap knows most streets around Cape Town
+// but few house numbers, so "5 Loerie Ave" finds nothing. When a search
+// starts with a house number that Photon doesn't have, or Photon finds
+// nothing at all, the server also asks Google Places Autocomplete (New).
+// Its suggestions carry no position: the app asks for the place details
+// when the rider picks one. Both calls share a session token, so Google
+// bills the typing as one session.
+// ---------------------------------------------------------------------------
+
+/** A search result. Google suggestions need looking up before they have a position. */
+export interface PlaceSuggestion {
+  id: string;
+  name: string;
+  detail: string;
+  lat?: number;
+  lng?: number;
+  /** Set on Google suggestions: look the position up with /api/places/details. */
+  googlePlaceId?: string;
+}
+
+export const isResolvedPlace = (s: PlaceSuggestion): s is Place =>
+  typeof s.lat === 'number' && typeof s.lng === 'number';
+
+/** The house number a search starts with, e.g. "5" in "5 Loerie Ave". */
+export function leadingHouseNumber(q: string): string | null {
+  const m = q.trim().match(/^(\d{1,5}[a-z]?)\s+[a-z]/i);
+  return m ? m[1]!.toLowerCase() : null;
+}
+
+/** Whether Photon's answer is good enough, or Google should be asked too. */
+export function needsGoogle(q: string, photon: Place[]): boolean {
+  if (photon.length === 0) return true;
+  const number = leadingHouseNumber(q);
+  if (!number) return false;
+  return !photon.some((p) => p.name.toLowerCase().startsWith(`${number} `));
+}
+
+// Between Cape Town and Atlantis; 50 km covers both. Google's largest bias radius.
+const DEFAULT_BIAS = { lat: -33.8, lng: 18.55 };
+
+export function googleAutocompleteBody(q: string, near: LatLng | null, sessionToken: string) {
+  const center = near && inBbox(near) ? near : DEFAULT_BIAS;
+  return {
+    input: q,
+    sessionToken,
+    includedRegionCodes: ['za'],
+    languageCode: 'en',
+    locationBias: {
+      circle: { center: { latitude: center.lat, longitude: center.lng }, radius: 50000 },
+    },
+  };
+}
+
+export function parseGoogleAutocomplete(body: unknown): PlaceSuggestion[] {
+  const list = (body as { suggestions?: unknown })?.suggestions;
+  if (!Array.isArray(list)) return [];
+  const out: PlaceSuggestion[] = [];
+  type Prediction = {
+    placeId?: unknown;
+    text?: { text?: unknown };
+    structuredFormat?: { mainText?: { text?: unknown }; secondaryText?: { text?: unknown } };
+  };
+  for (const s of list as { placePrediction?: Prediction }[]) {
+    const p = s?.placePrediction;
+    const placeId = text(p?.placeId);
+    if (!placeId) continue;
+    const name = text(p?.structuredFormat?.mainText?.text) ?? text(p?.text?.text);
+    if (!name) continue;
+    const detail = (text(p?.structuredFormat?.secondaryText?.text) ?? '').replace(/,?\s*South Africa$/, '');
+    out.push({ id: `G${placeId}`, name, detail, googlePlaceId: placeId });
+  }
+  return out;
+}
+
+/** Place Details (New), asked for Essentials fields only: id, location, formattedAddress. */
+export const GOOGLE_DETAILS_FIELDS = 'id,location,formattedAddress';
+
+/** The position from a Place Details answer, or null. */
+export function parseGoogleDetails(body: unknown): LatLng | null {
+  const loc = (body as { location?: { latitude?: unknown; longitude?: unknown } })?.location;
+  const lat = loc?.latitude;
+  const lng = loc?.longitude;
+  if (typeof lat !== 'number' || typeof lng !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  return { lat, lng };
+}

@@ -1,7 +1,7 @@
-import { MIN_QUERY_LENGTH, type LatLng, type Place } from '@drivers/shared';
+import { MIN_QUERY_LENGTH, type LatLng, type Place, type PlaceSuggestion } from '@drivers/shared';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { searchPlaces } from '@/lib/places';
+import { newSearchSession, resolvePlace, searchPlaces } from '@/lib/places';
 import { useTheme } from './ui';
 
 export interface PlaceOption {
@@ -29,7 +29,9 @@ export function PlaceSearch({
 }) {
   const t = useTheme();
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState<Place[] | null>(null);
+  const [results, setResults] = useState<PlaceSuggestion[] | null>(null);
+  const [session] = useState(newSearchSession);
+  const [picking, setPicking] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -44,7 +46,7 @@ export function PlaceSearch({
     const controller = new AbortController();
     setLoading(true);
     const timer = setTimeout(() => {
-      searchPlaces(query, near, controller.signal)
+      searchPlaces(query, near, session, controller.signal)
         .then((places) => setResults(places))
         .catch((e) => {
           if (!controller.signal.aborted) {
@@ -63,7 +65,19 @@ export function PlaceSearch({
   }, [query]);
 
   const typing = query.trim().length >= MIN_QUERY_LENGTH;
-  const list = typing ? (results ?? []) : recent;
+  const list: PlaceSuggestion[] = typing ? (results ?? []) : recent;
+
+  async function pick(s: PlaceSuggestion) {
+    setPicking(s.id);
+    setError(null);
+    try {
+      onPick(await resolvePlace(s, session));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Couldn’t find that place.');
+    } finally {
+      setPicking(null);
+    }
+  }
 
   return (
     <View>
@@ -102,14 +116,21 @@ export function PlaceSearch({
           key={p.id}
           accessibilityRole="button"
           accessibilityLabel={`${p.name}${p.detail ? `, ${p.detail}` : ''}`}
-          onPress={() => onPick(p)}
+          disabled={!!picking}
+          onPress={() => pick(p)}
           style={[styles.row, { borderBottomColor: t.border }]}
         >
-          <Text style={[styles.name, { color: t.text }]}>{p.name}</Text>
+          <Text style={[styles.name, { color: t.text }]}>
+            {p.name}
+            {picking === p.id ? ' …' : ''}
+          </Text>
           {!!p.detail && <Text style={{ color: t.muted }}>{p.detail}</Text>}
         </Pressable>
       ))}
 
+      {typing && results?.some((p) => p.googlePlaceId) && (
+        <Text style={[styles.hint, { color: t.muted }]}>Some results from Google Maps</Text>
+      )}
       {typing && !loading && results?.length === 0 && !error && (
         <Text style={[styles.hint, { color: t.muted }]}>
           Nothing found. Try a nearby street or shop, or choose the place on the map.
