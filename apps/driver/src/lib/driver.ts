@@ -8,6 +8,7 @@ import {
 } from '@drivers/shared';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
+import { HintError } from './errors';
 import { supabase } from './supabase';
 
 export interface Driver {
@@ -94,6 +95,21 @@ const BLOCKED_MESSAGES: Record<string, string> = {
 
 export async function setOnline(online: boolean): Promise<Driver> {
   const { data, error } = await supabase.rpc('set_driver_online', { p_online: online }).single<Driver>();
-  if (error) throw new Error((error.hint && BLOCKED_MESSAGES[error.hint]) || error.message);
+  if (error) throw new HintError((error.hint && BLOCKED_MESSAGES[error.hint]) || error.message, error.hint ?? null);
   return data;
+}
+
+/** Completed trips and fares since midnight, for the home screen. */
+export async function todayStats(driverId: string): Promise<{ rides: number; earnedCents: number }> {
+  const midnight = new Date();
+  midnight.setHours(0, 0, 0, 0);
+  const { data, error } = await supabase
+    .from('trips')
+    .select('fare_cents')
+    .eq('driver_id', driverId)
+    .eq('status', 'completed')
+    .gte('completed_at', midnight.toISOString());
+  if (error) throw error;
+  const rows = (data ?? []) as { fare_cents: number }[];
+  return { rides: rows.length, earnedCents: rows.reduce((sum, r) => sum + r.fare_cents, 0) };
 }

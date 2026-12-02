@@ -27,19 +27,19 @@ const STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 // Mitchells Plain, roughly the middle of the first service areas.
 const DEFAULT_CENTER = { lat: -34.04, lng: 18.62 };
 
-function html(dark: boolean) {
+function html() {
   return `<!doctype html>
 <html><head>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <link rel="stylesheet" href="${MAPLIBRE}/maplibre-gl.css">
 <script src="${MAPLIBRE}/maplibre-gl.js"></script>
 <style>
-  html,body,#map{margin:0;height:100%;background:${dark ? '#111317' : '#f6f7f9'}}
+  html,body,#map{margin:0;height:100%;background:#F4EAD5}
   .pin{width:18px;height:18px;border-radius:50%;border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4)}
-  .pickup{background:#0f6e5c}.dropoff{background:#a3261f}.me{background:#284f9e;width:14px;height:14px}
-  .car{width:30px;height:30px;border-radius:50%;background:#16181d;border:3px solid #fff;
+  .pickup{background:#13703A}.dropoff{background:#121212;border-radius:4px}.me{background:#0B3C5D;width:14px;height:14px}
+  .car{width:32px;height:32px;border-radius:50%;background:#121212;border:3px solid #FFC72C;
        box-shadow:0 1px 6px rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;
-       color:#fff;font:700 13px system-ui}
+       color:#FFC72C;font:700 13px system-ui}
 </style>
 </head><body><div id="map"></div><script>
   const post = (m) => window.ReactNativeWebView.postMessage(JSON.stringify(m));
@@ -91,10 +91,9 @@ export function TripMap({
   style?: ViewStyle;
 }) {
   const t = useTheme();
-  const dark = t.bg === '#111317';
   const ref = useRef<WebViewHandle>(null);
   const [ready, setReady] = useState(false);
-  const source = useMemo(() => ({ html: html(dark) }), [dark]);
+  const source = useMemo(() => ({ html: html() }), []);
 
   useEffect(() => {
     if (!ready) return;
@@ -132,5 +131,5 @@ export function TripMap({
 }
 
 const styles = StyleSheet.create({
-  wrap: { borderWidth: 1, borderRadius: 12, overflow: 'hidden' },
+  wrap: { borderWidth: 2, borderRadius: 20, overflow: 'hidden' },
 });

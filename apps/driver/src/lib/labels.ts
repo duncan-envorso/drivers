@@ -1,22 +1,20 @@
 import type { DocumentState } from '@drivers/shared';
 import type { Tone } from '@/components/ui';
+import type { Copy } from './copy';
 
-export function stateLabel(s: DocumentState): { text: string; tone: Tone } {
+export function stateLabel(s: DocumentState, c: Copy): { text: string; tone: Tone } {
   switch (s.kind) {
     case 'missing':
-      return { text: 'Upload needed', tone: 'warn' };
+      return { text: c.stateMissing, tone: 'warn' };
     case 'pending':
-      return { text: 'Being checked', tone: 'info' };
+      return { text: c.statePending, tone: 'info' };
     case 'rejected':
-      return { text: 'Upload again', tone: 'bad' };
+      return { text: c.stateRejected, tone: 'bad' };
     case 'approved':
-      return { text: 'Approved', tone: 'ok' };
+      return { text: c.stateApproved, tone: 'ok' };
     case 'expiring':
-      return {
-        text: s.renewal ? 'Renewal being checked' : `Expires in ${s.daysLeft} day${s.daysLeft === 1 ? '' : 's'}`,
-        tone: s.renewal ? 'info' : 'warn',
-      };
+      return s.renewal ? { text: c.stateRenewal, tone: 'info' } : { text: c.stateExpiring(s.daysLeft), tone: 'warn' };
     case 'expired':
-      return { text: 'Expired', tone: 'bad' };
+      return { text: c.stateExpired, tone: 'bad' };
   }
 }

@@ -11,8 +11,25 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { supabase } from './supabase';
 
+/** An error from a booking function. The hint lets screens say it in the rider's language. */
+export class TripError extends Error {
+  constructor(
+    message: string,
+    readonly hint: string | null,
+  ) {
+    super(message);
+  }
+}
+
 function fail(error: { message: string; hint?: string | null }): never {
-  throw new Error((error.hint && TRIP_ERROR_MESSAGES[error.hint]) || error.message);
+  const hint = error.hint ?? null;
+  throw new TripError((hint && TRIP_ERROR_MESSAGES[hint]) || error.message, hint);
+}
+
+/** Names of the areas we pick up in, for the "not there yet" screen. */
+export async function activeAreaNames(): Promise<string[]> {
+  const { data } = await supabase.from('fare_zones').select('name').eq('active', true).order('name');
+  return (data ?? []).map((z: { name: string }) => z.name);
 }
 
 /**

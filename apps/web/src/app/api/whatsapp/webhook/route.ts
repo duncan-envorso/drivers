@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { env } from '@/lib/env';
 import { confirmFromWhatsApp } from '@/lib/phone-auth';
 import { supabasePhoneAuthStore } from '@/lib/phone-auth-store';
-import { sendText, textMessages, verifySignature } from '@/lib/whatsapp';
+import { SIGNED_IN_REPLY, sendText, textMessages, verifySignature } from '@/lib/whatsapp';
 
 // Meta calls this once when the webhook is registered.
 export async function GET(request: Request) {
@@ -34,10 +34,7 @@ export async function POST(request: Request) {
     try {
       const confirmed = await confirmFromWhatsApp(store, message.from, message.body);
       if (confirmed && accessToken && phoneNumberId) {
-        await sendText(message.from, 'Your number is confirmed. Go back to the app to continue.', {
-          accessToken,
-          phoneNumberId,
-        });
+        await sendText(message.from, SIGNED_IN_REPLY, { accessToken, phoneNumberId });
       }
     } catch (err) {
       console.error('WhatsApp message handling failed', err);

@@ -1,12 +1,15 @@
 import { OFFER_SECONDS, formatDistance, formatRand } from '@drivers/shared';
 import { useEffect, useState } from 'react';
-import { Modal, StyleSheet, Text, View } from 'react-native';
-import { Badge, Body, Button, ErrorText, useTheme } from '@/components/ui';
+import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useCopy, useErrorText } from '@/lib/copy';
 import { useDispatch } from '@/lib/dispatch';
+import { Big, Body, Button, ErrorText, Label, RouteSummary, colors, fonts } from './ui';
 
-/** Shows a new trip request over whatever screen the driver is on. */
+/** A new ride request, full screen over whatever the driver is on. */
 export function OfferSheet() {
-  const t = useTheme();
+  const c = useCopy();
+  const errorText = useErrorText();
   const { current, respond } = useDispatch();
   const offer = current?.offer ?? null;
   const [now, setNow] = useState(Date.now());
@@ -23,6 +26,7 @@ export function OfferSheet() {
   if (!offer) return null;
   const left = Math.max(0, Math.ceil((new Date(offer.expires_at).getTime() - now) / 1000));
   const trip = offer.trip;
+  const rider = trip.rider?.first_name ?? c.rider;
 
   async function answer(accept: boolean) {
     setBusy(accept ? 'accept' : 'decline');
@@ -30,57 +34,115 @@ export function OfferSheet() {
     try {
       await respond(offer!.id, accept);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Something went wrong.');
+      setError(errorText(e));
     } finally {
       setBusy(null);
     }
   }
 
+  const share = left / OFFER_SECONDS;
   return (
-    <Modal transparent animationType="slide" visible onRequestClose={() => answer(false)}>
-      <View style={styles.backdrop}>
-        <View style={[styles.sheet, { backgroundColor: t.surface, borderColor: t.border }]}>
-          <View style={styles.row}>
-            <Text style={[styles.title, { color: t.text }]}>New trip request</Text>
-            <Text style={[styles.timer, { color: left <= 5 ? t.bad : t.muted }]} accessibilityLabel={`${left} seconds left`}>
-              {left}s
-            </Text>
-          </View>
-          <View style={[styles.bar, { backgroundColor: t.border }]}>
-            <View style={{ width: `${(left / OFFER_SECONDS) * 100}%`, height: '100%', backgroundColor: t.accent }} />
-          </View>
+    <Modal animationType="fade" visible onRequestClose={() => answer(false)} statusBarTranslucent>
+      <SafeAreaView style={styles.screen}>
+        <ScrollView contentContainerStyle={{ flexGrow: 1 }}>
+          <View style={styles.card}>
+            <View style={styles.head}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.newRide}>{c.newRide}</Text>
+                <Body bold size={16}>
+                  {rider}
+                  {trip.passengers > 1 ? ` · ${c.people(trip.passengers)}` : ''}
+                </Body>
+              </View>
+              <View
+                style={[styles.timer, left <= 5 && { borderColor: colors.bad }]}
+                accessibilityLabel={c.secondsLeft(left)}
+                accessibilityLiveRegion={left <= 5 ? 'assertive' : 'none'}
+              >
+                <Text style={[styles.timerText, left <= 5 && { color: colors.bad }]}>{left}</Text>
+              </View>
+            </View>
+            <View style={styles.bar}>
+              <View style={[styles.barFill, { width: `${share * 100}%` }, left <= 5 && { backgroundColor: colors.bad }]} />
+            </View>
 
-          <Text style={[styles.fare, { color: t.text }]}>{formatRand(trip.fare_cents)}</Text>
-          <Body>
-            {trip.from_zone} → {trip.to_zone}
-            {trip.distance_m ? ` · ${formatDistance(trip.distance_m)} trip` : ''}
-            {trip.passengers > 1 ? ` · ${trip.passengers} people` : ''}
-          </Body>
-          <Body muted>
-            Pickup {formatDistance(offer.distance_m)} away
-            {trip.pickup_note ? `: ${trip.pickup_note}` : ''}
-          </Body>
-          <View style={{ marginTop: 8 }}>
-            <Badge tone={trip.needs_card ? 'info' : 'neutral'}>
-              {trip.needs_card ? 'Rider pays by card' : 'Rider pays cash or card'}
-            </Badge>
-          </View>
+            <View style={styles.body}>
+              <View style={styles.fareRow}>
+                <View>
+                  <Label>{c.fareRiderPays}</Label>
+                  <Big size={72}>{formatRand(trip.fare_cents)}</Big>
+                </View>
+                <View style={styles.method}>
+                  <Body bold size={17}>
+                    {trip.needs_card ? c.card : c.cashOrCard}
+                  </Body>
+                </View>
+              </View>
+              <View style={styles.divider} />
+              <RouteSummary
+                fromLabel={c.pickUpFrom(formatDistance(offer.distance_m))}
+                from={trip.from_zone}
+                fromSub={trip.pickup_note}
+                toLabel={c.dropOff(trip.distance_m ? formatDistance(trip.distance_m) : null)}
+                to={trip.to_zone}
+              />
+              <ErrorText>{error}</ErrorText>
+            </View>
 
-          <ErrorText>{error}</ErrorText>
-          <Button title="Accept" onPress={() => answer(true)} loading={busy === 'accept'} disabled={!!busy || left === 0} />
-          <Button title="Decline" variant="secondary" onPress={() => answer(false)} loading={busy === 'decline'} disabled={!!busy} />
-        </View>
-      </View>
+            <View style={styles.buttons}>
+              <Button
+                title={c.skip}
+                variant="outline"
+                onPress={() => answer(false)}
+                loading={busy === 'decline'}
+                disabled={!!busy}
+                style={{ flex: 1 }}
+              />
+              <Button
+                title={c.accept}
+                onPress={() => answer(true)}
+                loading={busy === 'accept'}
+                disabled={!!busy || left === 0}
+                style={{ flex: 2 }}
+              />
+            </View>
+          </View>
+          <Body center size={14} color={colors.dune} style={{ padding: 16 }}>
+            {c.skipFine}
+          </Body>
+        </ScrollView>
+      </SafeAreaView>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.45)' },
-  sheet: { borderTopLeftRadius: 16, borderTopRightRadius: 16, borderWidth: 1, padding: 20, paddingBottom: 36 },
-  row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  title: { fontSize: 20, fontWeight: '700' },
-  timer: { fontSize: 20, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  bar: { height: 6, borderRadius: 3, overflow: 'hidden', marginVertical: 12 },
-  fare: { fontSize: 32, fontWeight: '800', marginBottom: 4 },
+  screen: { flex: 1, backgroundColor: colors.ink, paddingTop: 12 },
+  card: { flexGrow: 1, marginHorizontal: 16, backgroundColor: colors.chalk, borderRadius: 24, overflow: 'hidden' },
+  head: {
+    backgroundColor: colors.yellow,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingVertical: 18,
+    gap: 12,
+  },
+  newRide: { fontFamily: fonts.display, fontSize: 26, color: colors.ink },
+  timer: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    borderWidth: 6,
+    borderColor: colors.ink,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  timerText: { fontFamily: fonts.display, fontSize: 22, color: colors.ink },
+  bar: { height: 8, backgroundColor: colors.dune },
+  barFill: { height: '100%', backgroundColor: colors.ink },
+  body: { padding: 20, gap: 16 },
+  fareRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12 },
+  method: { backgroundColor: colors.sand, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8 },
+  divider: { height: 1, backgroundColor: colors.dune },
+  buttons: { marginTop: 'auto', flexDirection: 'row', gap: 10, padding: 20 },
 });

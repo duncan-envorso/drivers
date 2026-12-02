@@ -1,12 +1,14 @@
-import { DOCUMENT_INFO, DOCUMENT_TYPES, daysUntil, parseTypedDate, type DocumentType } from '@drivers/shared';
+import { DOCUMENT_INFO, DOCUMENT_TYPES, daysUntil, documentText, parseTypedDate, type DocumentType } from '@drivers/shared';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
-import { Stack, router, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Image, ScrollView, StyleSheet, View } from 'react-native';
-import { Badge, Body, Button, Card, ErrorText, Field, useTheme } from '@/components/ui';
+import { Badge, Body, Button, Card, Display, ErrorText, Field, Screen, TopBar, colors } from '@/components/ui';
+import { useCopy, useErrorText } from '@/lib/copy';
 import { useDriver } from '@/lib/driver';
 import { stateLabel } from '@/lib/labels';
+import { useLang } from '@/lib/lang';
 import { uploadDocument, type PickedFile } from '@/lib/upload';
 
 // Photos are compressed to keep uploads small on mobile data.
@@ -18,7 +20,9 @@ function formatDate(iso: string) {
 }
 
 export default function DocumentScreen() {
-  const t = useTheme();
+  const c = useCopy();
+  const { lang } = useLang();
+  const errorText = useErrorText();
   const { type } = useLocalSearchParams<{ type: string }>();
   const { data } = useDriver();
   const [file, setFile] = useState<PickedFile | null>(null);
@@ -27,17 +31,22 @@ export default function DocumentScreen() {
   const [uploading, setUploading] = useState(false);
 
   if (!DOCUMENT_TYPES.includes(type as DocumentType)) {
-    return <Body>Unknown document.</Body>;
+    return (
+      <Screen bg={colors.chalk}>
+        <TopBar onBack={() => router.back()} backLabel={c.back} />
+        <Body style={{ padding: 20 }}>{c.unknownDocument}</Body>
+      </Screen>
+    );
   }
   const docType = type as DocumentType;
-  const info = DOCUMENT_INFO[docType];
+  const info = { ...DOCUMENT_INFO[docType], ...documentText(docType, lang) };
   const entry = data?.documents.find((d) => d.type === docType);
   const state = entry?.state;
 
   async function takePhoto() {
     setError(null);
     const permission = await ImagePicker.requestCameraPermissionsAsync();
-    if (!permission.granted) return setError('Allow camera access in your phone settings to take a photo.');
+    if (!permission.granted) return setError(c.cameraDenied);
     const result = await ImagePicker.launchCameraAsync(PHOTO_OPTIONS);
     if (!result.canceled) pickImage(result.assets[0]);
   }
@@ -66,78 +75,74 @@ export default function DocumentScreen() {
     let expiresOn: string | null = null;
     if (expiry.trim()) {
       expiresOn = parseTypedDate(expiry);
-      if (!expiresOn) return setError('Type the expiry date like 31/01/2027.');
-      if (daysUntil(expiresOn) < 0) return setError('That date has passed. Upload a document that is still valid.');
+      if (!expiresOn) return setError(c.expiryFormat);
+      if (daysUntil(expiresOn) < 0) return setError(c.expiryPassed);
     }
     setUploading(true);
     try {
       await uploadDocument(data.driver.user_id, docType, file, expiresOn);
       router.back();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Upload failed. Try again.');
+      setError(errorText(e, c.uploadFailed));
     } finally {
       setUploading(false);
     }
   }
 
-  const label = state ? stateLabel(state) : null;
+  const label = state ? stateLabel(state, c) : null;
 
   return (
-    <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-      <Stack.Screen options={{ title: info.label }} />
-
-      <Card>
+    <Screen bg={colors.chalk}>
+      <TopBar onBack={() => router.back()} backLabel={c.back} />
+      <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+        <Display size={28}>{info.label}</Display>
         {label && <Badge tone={label.tone}>{label.text}</Badge>}
-        <Body style={{ marginTop: 8 }}>{info.hint}</Body>
-        {state?.kind === 'rejected' && <ErrorText>Why it was rejected: {state.reason}</ErrorText>}
+        <Body size={17}>{info.hint}</Body>
+        {state?.kind === 'rejected' && <ErrorText>{c.rejectedBecause(state.reason)}</ErrorText>}
         {(state?.kind === 'approved' || state?.kind === 'expiring') && state.document.expires_on && (
-          <Body muted style={{ marginTop: 8 }}>
-            Valid until {formatDate(state.document.expires_on)}. Upload the renewed one before then.
-          </Body>
+          <Body muted>{c.validUntil(formatDate(state.document.expires_on))}</Body>
         )}
-        {state?.kind === 'pending' && (
-          <Body muted style={{ marginTop: 8 }}>
-            We&apos;re checking your upload. You can send a different file if you need to.
-          </Body>
-        )}
-      </Card>
+        {state?.kind === 'pending' && <Body muted>{c.checking}</Body>}
 
-      <Card>
-        <Button title="Take a photo" onPress={takePhoto} />
-        <Button title="Choose a photo" variant="secondary" onPress={choosePhoto} />
-        <Button title="Choose a PDF" variant="secondary" onPress={choosePdf} />
+        <View style={{ gap: 10, marginTop: 6 }}>
+          <Button title={c.takePhoto} icon="camera" onPress={takePhoto} />
+          <View style={styles.pair}>
+            <Button title={c.choosePhoto} variant="outline" size="medium" onPress={choosePhoto} style={{ flex: 1 }} />
+            <Button title={c.choosePdf} icon="file" variant="outline" size="medium" onPress={choosePdf} style={{ flex: 1 }} />
+          </View>
+        </View>
 
         {file && (
-          <View style={[styles.preview, { borderColor: t.border }]}>
+          <Card border="ink" style={{ alignItems: 'center' }}>
             {file.mimeType.startsWith('image/') ? (
-              <Image source={{ uri: file.uri }} style={styles.image} resizeMode="contain" accessibilityLabel="Selected photo" />
+              <Image source={{ uri: file.uri }} style={styles.image} resizeMode="contain" accessibilityLabel={c.selectedPhoto} />
             ) : (
-              <Body>{file.name}</Body>
+              <Body bold>{file.name}</Body>
             )}
-          </View>
+          </Card>
         )}
-      </Card>
 
-      {file && (
-        <Card>
-          <Field
-            label={info.expiryRequired ? 'Expiry date on the document' : 'Expiry date, if it has one'}
-            value={expiry}
-            onChangeText={setExpiry}
-            placeholder="31/01/2027"
-            keyboardType="numbers-and-punctuation"
-          />
-          <ErrorText>{error}</ErrorText>
-          <Button title="Send for checking" onPress={upload} loading={uploading} />
-        </Card>
-      )}
-      {!file && <ErrorText>{error}</ErrorText>}
-    </ScrollView>
+        {file && (
+          <>
+            <Field
+              label={info.expiryRequired ? c.expiryRequired : c.expiryOptional}
+              value={expiry}
+              onChangeText={setExpiry}
+              placeholder="31/01/2027"
+              keyboardType="numbers-and-punctuation"
+            />
+            <ErrorText>{error}</ErrorText>
+            <Button title={c.sendForChecking} variant="dark" onPress={upload} loading={uploading} />
+          </>
+        )}
+        {!file && <ErrorText>{error}</ErrorText>}
+      </ScrollView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 16, paddingBottom: 48 },
-  preview: { marginTop: 12, borderWidth: 1, borderRadius: 10, padding: 8, alignItems: 'center' },
+  container: { padding: 20, paddingBottom: 40, gap: 12 },
+  pair: { flexDirection: 'row', gap: 10 },
   image: { width: '100%', aspectRatio: 4 / 3 },
 });

@@ -1,6 +1,7 @@
 import type { DocumentType } from '@drivers/shared';
 import { File } from 'expo-file-system';
 import { DOCUMENTS_BUCKET, supabase } from './supabase';
+import { HintError } from './errors';
 
 export interface PickedFile {
   uri: string;
@@ -26,10 +27,10 @@ export async function uploadDocument(
   expiresOn: string | null,
 ): Promise<void> {
   const ext = EXTENSIONS[file.mimeType];
-  if (!ext) throw new Error('Use a photo (JPG or PNG) or a PDF.');
+  if (!ext) throw new HintError('Use a photo (JPG or PNG) or a PDF.', 'file_type');
 
   const bytes = await new File(file.uri).arrayBuffer();
-  if (bytes.byteLength > MAX_UPLOAD_BYTES) throw new Error('That file is over 10 MB. Try a smaller photo.');
+  if (bytes.byteLength > MAX_UPLOAD_BYTES) throw new HintError('That file is over 10 MB. Try a smaller photo.', 'file_size');
 
   const path = `${driverId}/${type}/${Date.now()}.${ext}`;
   const { error: uploadError } = await supabase.storage

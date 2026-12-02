@@ -4,7 +4,14 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 const base = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:3000';
 const RECENT_KEY = 'recent-places';
 
-/** Places matching what the rider typed, nearest first. Throws with a message to show. */
+/** Why a search failed: no data connection, or the search service is down. */
+export class SearchError extends Error {
+  constructor(readonly code: 'offline' | 'down') {
+    super(code === 'offline' ? 'No connection.' : 'Search is not working right now.');
+  }
+}
+
+/** Places matching what the rider typed, nearest first. Throws a SearchError. */
 export async function searchPlaces(query: string, near: LatLng | null, signal?: AbortSignal): Promise<Place[]> {
   const q = cleanQuery(query);
   if (!q) return [];
@@ -19,10 +26,10 @@ export async function searchPlaces(query: string, near: LatLng | null, signal?: 
     res = await fetch(`${base}/api/places?${params}`, { signal });
   } catch (e) {
     if (signal?.aborted) throw e;
-    throw new Error('No connection. Check your data, or tap the map to set the place.');
+    throw new SearchError('offline');
   }
   const data = (await res.json().catch(() => ({}))) as { places?: Place[]; error?: string };
-  if (!res.ok) throw new Error(data.error ?? 'Search isn’t working right now. Tap the map instead.');
+  if (!res.ok) throw new SearchError('down');
   return data.places ?? [];
 }
 

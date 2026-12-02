@@ -1,7 +1,7 @@
 import { Redirect, Stack, router, usePathname } from 'expo-router';
 import { useEffect, useRef } from 'react';
 import { OfferSheet } from '@/components/offer-sheet';
-import { useTheme } from '@/components/ui';
+import { colors } from '@/components/ui';
 import { useAuth } from '@/lib/auth';
 import { DispatchProvider, useDispatch } from '@/lib/dispatch';
 
@@ -10,28 +10,15 @@ export default function AppLayout() {
   if (!loading && !session) return <Redirect href="/sign-in" />;
   return (
     <DispatchProvider>
-      <Screens />
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.chalk }, animation: 'fade' }}>
+        <Stack.Screen name="home" />
+        <Stack.Screen name="profile" />
+        <Stack.Screen name="document/[type]" />
+        <Stack.Screen name="trip" />
+      </Stack>
       <OfferSheet />
       <OpenTripWhenAccepted />
     </DispatchProvider>
-  );
-}
-
-function Screens() {
-  const t = useTheme();
-  return (
-    <Stack
-      screenOptions={{
-        headerStyle: { backgroundColor: t.surface },
-        headerTintColor: t.text,
-        contentStyle: { backgroundColor: t.bg },
-      }}
-    >
-      <Stack.Screen name="home" options={{ title: 'Driver' }} />
-      <Stack.Screen name="profile" options={{ title: 'Your details' }} />
-      <Stack.Screen name="document/[type]" options={{ title: 'Document' }} />
-      <Stack.Screen name="trip" options={{ title: 'Trip' }} />
-    </Stack>
   );
 }
 
