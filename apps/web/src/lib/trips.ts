@@ -14,6 +14,8 @@ export interface AdminTrip {
   rider: { name: string | null; phone: string | null };
   driver: { name: string | null; phone: string | null } | null;
   offers: number;
+  /** Set when the trip was part of a shared ride. */
+  shared: { code: string; kind: 'group' | 'open'; stop: number | null; solo_fare_cents: number | null; riders: number } | null;
   cancel_reason: string | null;
   requested_at: string;
   accepted_at: string | null;

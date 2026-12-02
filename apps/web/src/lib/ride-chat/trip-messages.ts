@@ -2,7 +2,7 @@
  * What the rider is told about a booked trip on WhatsApp: when they ask (Hi
  * or My trips) and when its status changes. Pure, so it can be tested.
  */
-import { etaMinutes, formatRand, type Lang, type Trip, type TripStatus } from '@drivers/shared';
+import { etaMinutes, formatRand, isRiderShare, type Lang, type Trip, type TripStatus } from '@drivers/shared';
 import { CHAT_COPY, type ChatCopy } from './copy';
 import type { Outgoing } from './messages';
 
@@ -34,7 +34,7 @@ export function activeTripMessage(trip: Trip, lang: Lang, trackingUrl: string, v
     case 'searching':
       return {
         kind: 'buttons',
-        body: t.stillFinding,
+        body: isRiderShare(trip.shared) && trip.shared.status === 'gathering' ? t.shareWaiting(trip.shared.code) : t.stillFinding,
         buttons: [{ id: replyId('cancel_trip', version, trip.id), title: t.cancelRide }],
       };
     case 'accepted': {

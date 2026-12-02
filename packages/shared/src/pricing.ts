@@ -34,6 +34,120 @@ export function fareCents(
   return Math.round(total / 100) * 100;
 }
 
+// ---------------------------------------------------------------------------
+// Shared rides. Mirrors public.share_plan in the shared_rides migration.
+// ---------------------------------------------------------------------------
+
+export interface SharePricing {
+  base_fare_cents: number;
+  per_km_cents: number;
+  min_fare_cents: number;
+  extra_passenger_cents: number;
+  /** Added for every drop-off after the first. */
+  share_stop_cents: number;
+  /** Nobody pays less than this. */
+  share_min_cents: number;
+}
+
+export interface ShareRider {
+  /** Their own charged distance from the pickup, as on a solo trip. */
+  distanceM: number;
+  /** What they'd pay alone. */
+  soloCents: number;
+  passengers?: number;
+}
+
+export interface SharePlan {
+  /** Rider indexes in drop-off order. */
+  order: number[];
+  routeM: number;
+  /** What the driver collects in all. */
+  totalCents: number;
+  /** Each rider's share, by their index. */
+  shares: number[];
+}
+
+/**
+ * The cheapest drop-off order and each rider's share. legM(i, j) is the road
+ * distance from rider i's drop-off to rider j's (the database uses the
+ * straight line × ROAD_FACTOR). The total is (base + rate × route km) ×
+ * multiplier, at least the minimum, plus a charge per extra stop and extra
+ * passengers; it's split in proportion to the solo prices, so everyone saves
+ * the same percentage, except that nobody pays under share_min_cents.
+ */
+export function sharePlan(
+  riders: ShareRider[],
+  legM: (from: number, to: number) => number,
+  p: SharePricing,
+  multiplier = 1,
+): SharePlan {
+  const n = riders.length;
+  if (n === 0) return { order: [], routeM: 0, totalCents: 0, shares: [] };
+  if (n === 1) {
+    const fare = fareCents(riders[0]!.distanceM, p, riders[0]!.passengers ?? 1, multiplier);
+    return { order: [0], routeM: riders[0]!.distanceM, totalCents: fare, shares: [fare] };
+  }
+
+  const cost = (order: number[]) =>
+    order.reduce((sum, r, k) => sum + (k === 0 ? riders[r]!.distanceM : legM(order[k - 1]!, r)), 0);
+  // Every order, keeping the first shortest (Heap's algorithm, like the database).
+  const a = riders.map((_, i) => i);
+  const c = new Array<number>(n).fill(0);
+  let best = [...a];
+  let bestCost = cost(a);
+  let i = 1;
+  while (i < n) {
+    if (c[i]! < i) {
+      const j = i % 2 === 0 ? 0 : c[i]!;
+      [a[j], a[i]] = [a[i]!, a[j]!];
+      const k = cost(a);
+      if (k < bestCost - 0.5) {
+        bestCost = k;
+        best = [...a];
+      }
+      c[i]!++;
+      i = 1;
+    } else {
+      c[i] = 0;
+      i++;
+    }
+  }
+
+  let total =
+    Math.max(p.min_fare_cents, (p.base_fare_cents + (p.per_km_cents * bestCost) / 1000) * multiplier) +
+    p.share_stop_cents * (n - 1);
+  for (const r of riders) total += p.extra_passenger_cents * ((r.passengers ?? 1) - 1);
+
+  const share = new Array<number>(n).fill(0);
+  const fixed = new Array<boolean>(n).fill(false);
+  let remaining = total;
+  let weight = 0;
+  for (;;) {
+    weight = riders.reduce((s, r, k) => (fixed[k] ? s : s + Math.max(r.soloCents, 1)), 0);
+    if (weight === 0) break;
+    // Everyone under the minimum on this pass, judged on the same split.
+    const under = riders
+      .map((r, k) => k)
+      .filter((k) => !fixed[k] && (remaining * Math.max(riders[k]!.soloCents, 1)) / weight < p.share_min_cents);
+    if (under.length === 0) break;
+    for (const k of under) {
+      fixed[k] = true;
+      share[k] = p.share_min_cents;
+      remaining -= p.share_min_cents;
+    }
+  }
+  riders.forEach((r, k) => {
+    if (!fixed[k]) share[k] = (Math.max(remaining, 0) * Math.max(r.soloCents, 1)) / weight;
+  });
+  const shares = share.map((s) => Math.round(s / 100) * 100);
+  return { order: best, routeM: Math.round(bestCost), totalCents: shares.reduce((a, b) => a + b, 0), shares };
+}
+
+/** Whether every rider pays at most capPct of riding alone, the rule for letting someone join. */
+export function shareWithinCap(plan: SharePlan, riders: ShareRider[], capPct: number): boolean {
+  return riders.length < 2 || plan.shares.every((s, i) => s * 100 <= riders[i]!.soloCents * capPct);
+}
+
 /** "20:00 to 05:00". */
 export function hoursText(start: number, end: number): string {
   const h = (n: number) => `${String(n).padStart(2, '0')}:00`;

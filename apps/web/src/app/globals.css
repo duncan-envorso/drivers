@@ -183,3 +183,5 @@ button:disabled { opacity: 0.5; cursor: default; }
 .pricing-form label { display: flex; flex-direction: column; gap: 4px; font-weight: 600; }
 .pricing-form input { width: 100%; }
 .pricing-form .full { grid-column: 1 / -1; margin: 0; }
+.pricing-form label.check { flex-direction: row; align-items: center; gap: 8px; }
+.pricing-form label.check input { width: auto; }

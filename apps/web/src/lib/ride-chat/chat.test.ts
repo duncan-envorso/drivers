@@ -1,9 +1,9 @@
-import type { FareQuote, Trip } from '@drivers/shared';
+import type { FareQuote, SharedQuote, SharedRideInvite, Trip } from '@drivers/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { handleMessage, parseReplyId, TripError, type ChatDeps, type Conversation } from './chat';
 import { CHAT_COPY } from './copy';
 import { LIMITS, toCloudApi, type Outgoing } from './messages';
-import { tripUpdateMessage } from './trip-messages';
+import { activeTripMessage, tripUpdateMessage } from './trip-messages';
 import type { IncomingContent } from '../whatsapp';
 
 const RIDER = 'f1000000-0000-0000-0000-000000000001';
@@ -50,6 +50,53 @@ function trip(over: Partial<Trip> = {}): Trip {
   };
 }
 
+const SHARED: SharedQuote = {
+  solo: QUOTE,
+  wait_seconds: 120,
+  max_seats: 4,
+  reason: null,
+  share: {
+    ride_id: 'ride-1',
+    kind: 'open',
+    fare_cents: 3000,
+    pickup: { lat: -33.57, lng: 18.49 },
+    pickup_note: 'Virgin Active',
+    riders: [{ first_name: 'Thandi', passengers: 1 }],
+    seats_left: 1,
+  },
+};
+
+const INVITE: SharedRideInvite = {
+  ride_id: 'ride-2',
+  kind: 'group',
+  code: '4821',
+  pickup: { lat: -33.571, lng: 18.491 },
+  pickup_note: 'Gym',
+  from_zone: 'Atlantis',
+  riders: [{ first_name: 'Thandi', passengers: 1 }, { first_name: 'Sam', passengers: 1 }],
+  seats_left: 2,
+};
+
+function sharedTrip(others: string[]): Trip {
+  return trip({
+    fare_cents: 3000,
+    shared: {
+      ride_id: 'ride-1',
+      kind: 'open',
+      code: '4821',
+      status: 'gathering',
+      dispatch_at: new Date(NOW.getTime() + 120_000).toISOString(),
+      is_lead: others.length === 0,
+      solo_fare_cents: 4500,
+      stop: 1,
+      stops: others.length + 1,
+      max_seats: 4,
+      seats_left: 3 - others.length,
+      riders: [...others.map((first_name) => ({ first_name, passengers: 1 })), { first_name: 'Wanda', passengers: 2, me: true }],
+    },
+  });
+}
+
 const DRIVER = {
   first_name: 'Dawid',
   accepts_card: false,
@@ -70,6 +117,9 @@ function fakeDeps(over: Partial<ChatDeps> = {}): ChatDeps {
     roadDistance: vi.fn(async () => 4200),
     quote: vi.fn(async () => QUOTE),
     requestTrip: vi.fn(async () => trip()),
+    quoteShared: vi.fn(async () => SHARED),
+    rideByCode: vi.fn(async () => INVITE),
+    requestSharedTrip: vi.fn(async () => sharedTrip(['Thandi'])),
     currentTrip: vi.fn(async () => null),
     cancelTrip: vi.fn(async () => trip({ status: 'cancelled', cancelled_by_rider: true })),
     recentTrips: vi.fn(async () => []),
@@ -326,11 +376,132 @@ describe('trip updates', () => {
   });
 });
 
+describe('WhatsApp shared rides', () => {
+  const toQuote = [
+    () => text('hi'),
+    (r: Outgoing[]) => tap(r, 'Book a ride'),
+    () => ({ type: 'location', lat: -33.57, lng: 18.49, name: null, address: null }) as IncomingContent,
+    () => text('day hospital'),
+    (r: Outgoing[]) => tap(r, 'Day hospital'),
+    (r: Outgoing[]) => tap(r, '2 people'),
+  ];
+
+  it('shows who they would share with, then books the share', async () => {
+    const deps = fakeDeps();
+    const { conv, replies } = await walk(deps, [...toQuote, (r) => tap(r, 'Share · pay less')]);
+    expect(conv.state).toBe('share_confirm');
+    expect(deps.quoteShared).toHaveBeenCalledWith(RIDER, conv.data.pickup, conv.data.dropoff, 4200, 2, null);
+    const offer = replies[0]!;
+    expect(offer.kind === 'buttons' && offer.body).toContain('*Share with Thandi: R30* instead of R45 alone. You save 33%.');
+    expect(offer.kind === 'buttons' && offer.buttons.map((b) => b.title)).toEqual([
+      'Share · pay cash',
+      'Share · pay card',
+      'Ride alone',
+    ]);
+
+    const booked = await handleMessage(conv, tap(replies, 'Share · pay cash'), { profileName: null }, deps, NOW);
+    expect(deps.requestSharedTrip).toHaveBeenCalledWith(RIDER, {
+      pickup: conv.data.pickup,
+      dropoff: conv.data.dropoff,
+      needsCard: false,
+      roadM: 4200,
+      quotedFareCents: 3000,
+      passengers: 2,
+      mode: 'open',
+      rideId: 'ride-1',
+    });
+    expect(booked.conversation.state).toBe('idle');
+    const msg = booked.replies[0]!;
+    expect(msg.kind === 'buttons' && msg.body).toContain('*Booked to share with Thandi.*');
+    expect(msg.kind === 'buttons' && msg.body).toContain('*JOIN 4821*');
+  });
+
+  it('starts a new shared ride when nobody is going that way, and says it goes solo otherwise', async () => {
+    const deps = fakeDeps({
+      quoteShared: vi.fn(async () => ({ ...SHARED, share: null, reason: 'none' as const })),
+      requestSharedTrip: vi.fn(async () => sharedTrip([])),
+    });
+    const { conv, replies } = await walk(deps, [...toQuote, (r) => tap(r, 'Share · pay less')]);
+    const offer = replies[0]!;
+    expect(offer.kind === 'buttons' && offer.body).toContain('look for others for 2 minutes');
+    expect(offer.kind === 'buttons' && offer.body).toContain('you ride alone for R45');
+    const booked = await handleMessage(conv, tap(replies, 'Share · pay card'), { profileName: null }, deps, NOW);
+    expect(deps.requestSharedTrip).toHaveBeenCalledWith(RIDER, expect.objectContaining({ mode: 'open', rideId: null, quotedFareCents: 4500 }));
+    expect(booked.replies[0]!.kind === 'buttons' && booked.replies[0]!.body).toContain('for 2 minutes, then find a driver');
+  });
+
+  it('goes back to the solo price on Ride alone', async () => {
+    const deps = fakeDeps();
+    const { conv, replies } = await walk(deps, [...toQuote, (r) => tap(r, 'Share · pay less'), (r) => tap(r, 'Ride alone')]);
+    expect(conv.state).toBe('confirm');
+    expect(replies[0]!.kind === 'buttons' && replies[0]!.body).toContain('*R45* · fixed price');
+  });
+
+  it('says when sharing is off', async () => {
+    const deps = fakeDeps({ quoteShared: vi.fn(async () => ({ ...SHARED, share: null, reason: 'off' as const })) });
+    const { conv, replies } = await walk(deps, [...toQuote, (r) => tap(r, 'Share · pay less')]);
+    expect(conv.state).toBe('confirm');
+    expect(replies[0]!.kind === 'buttons' && replies[0]!.body).toContain(CHAT_COPY.en.shareOff);
+  });
+
+  it('joins a friend’s ride with JOIN and the code', async () => {
+    const deps = fakeDeps({
+      quoteShared: vi.fn(async () => ({ ...SHARED, share: { ...SHARED.share!, ride_id: 'ride-2', riders: INVITE.riders } })),
+    });
+    const { conv, replies } = await walk(deps, [
+      () => text('JOIN 4821'),
+      () => text('day hospital'),
+      (r) => tap(r, 'Day hospital'),
+      (r) => tap(r, 'Just me'),
+    ]);
+    expect(deps.rideByCode).toHaveBeenCalledWith(RIDER, '4821');
+    expect(conv.data.pickup).toEqual({ lat: -33.571, lng: 18.491, name: 'Gym' });
+    expect(deps.quoteShared).toHaveBeenCalledWith(RIDER, conv.data.pickup, conv.data.dropoff, 4200, 1, 'ride-2');
+    expect(conv.state).toBe('share_confirm');
+    const q = replies[0]!;
+    expect(q.kind === 'buttons' && q.body).toContain('*R30* · your share');
+    expect(q.kind === 'buttons' && q.body).toContain('With: Thandi and Sam');
+    await handleMessage(conv, tap(replies, 'Join · pay card'), { profileName: null }, deps, NOW);
+    expect(deps.requestSharedTrip).toHaveBeenCalledWith(RIDER, expect.objectContaining({ mode: 'join', rideId: 'ride-2', needsCard: true }));
+  });
+
+  it('asks for the drop-off with the friend’s names', async () => {
+    const { replies } = await walk(fakeDeps(), [() => text('saam 4821')]);
+    expect(replies[0]!.kind === 'text' && replies[0]!.body).toContain('You’re joining Thandi and Sam’s ride from *Gym*.');
+  });
+
+  it('offers the solo price when the stop is too far off the friend’s route', async () => {
+    const deps = fakeDeps({ quoteShared: vi.fn(async () => ({ ...SHARED, share: null, reason: 'too_far' as const })) });
+    const { conv, replies } = await walk(deps, [
+      () => text('join 4821'),
+      () => text('day hospital'),
+      (r) => tap(r, 'Day hospital'),
+      (r) => tap(r, 'Just me'),
+    ]);
+    expect(conv.state).toBe('confirm');
+    expect(conv.data.join).toBeUndefined();
+    expect(replies[0]!.kind === 'buttons' && replies[0]!.body).toContain(CHAT_COPY.en.shareTooFar);
+    expect(replies[0]!.kind === 'buttons' && replies[0]!.body).toContain('*R45* · fixed price');
+  });
+
+  it('says when no ride has that code', async () => {
+    const deps = fakeDeps({ rideByCode: vi.fn(async () => Promise.reject(new TripError('No ride', 'share_code'))) });
+    const { replies } = await walk(deps, [() => text('join 0000')]);
+    expect(replies[0]).toEqual({ kind: 'text', body: CHAT_COPY.en.codeNotFound });
+  });
+
+  it('tells a rider waiting for others how friends join', () => {
+    const m = activeTripMessage(sharedTrip([]), 'en', 'https://x', 1);
+    expect(m?.kind === 'buttons' && m.body).toContain('*JOIN 4821*');
+  });
+});
+
 describe('WhatsApp limits', () => {
   it('every button and row title fits, in both languages', () => {
     for (const t of Object.values(CHAT_COPY)) {
       for (const title of [t.bookRide, t.myTrips, t.otherLang, t.bookCash, t.bookCard, t.cancel, t.tryAgain, t.cancelRide,
-        t.yesCancel, t.keepRide, t.justMe, t.twoPeople, t.threePlus, t.choose, t.trackRide]) {
+        t.yesCancel, t.keepRide, t.justMe, t.twoPeople, t.threePlus, t.choose, t.trackRide, t.shareRide, t.shareCash,
+        t.shareCard, t.rideAlone, t.joinCash, t.joinCard]) {
         expect(title.length, title).toBeLessThanOrEqual(LIMITS.buttonTitle);
       }
       expect(t.searchMore.length).toBeLessThanOrEqual(LIMITS.rowTitle);

@@ -1,4 +1,4 @@
-import { OFFER_SECONDS, formatDistance, formatRand } from '@drivers/shared';
+import { OFFER_SECONDS, formatDistance, formatRand, isDriverShare } from '@drivers/shared';
 import { useEffect, useState } from 'react';
 import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -27,6 +27,8 @@ export function OfferSheet() {
   const left = Math.max(0, Math.ceil((new Date(offer.expires_at).getTime() - now) / 1000));
   const trip = offer.trip;
   const rider = trip.rider?.first_name ?? c.rider;
+  const pool = isDriverShare(trip.shared) ? trip.shared : null;
+  const riders = pool?.riders.filter((r) => r.status === 'searching') ?? [];
 
   async function answer(accept: boolean) {
     setBusy(accept ? 'accept' : 'decline');
@@ -50,8 +52,9 @@ export function OfferSheet() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.newRide}>{c.newRide}</Text>
                 <Body bold size={16}>
-                  {rider}
-                  {trip.passengers > 1 ? ` · ${c.people(trip.passengers)}` : ''}
+                  {pool && riders.length > 1
+                    ? `${c.sharedRide} · ${c.sharedRiders(riders.length)}`
+                    : `${rider}${trip.passengers > 1 ? ` · ${c.people(trip.passengers)}` : ''}`}
                 </Body>
               </View>
               <View
@@ -69,15 +72,27 @@ export function OfferSheet() {
             <View style={styles.body}>
               <View style={styles.fareRow}>
                 <View>
-                  <Label>{c.fareRiderPays}</Label>
-                  <Big size={72}>{formatRand(trip.fare_cents)}</Big>
+                  <Label>{pool && riders.length > 1 ? c.sharedTotal : c.fareRiderPays}</Label>
+                  <Big size={72}>
+                    {formatRand(pool && riders.length > 1 ? riders.reduce((sum, r) => sum + r.fare_cents, 0) : trip.fare_cents)}
+                  </Big>
                 </View>
                 <View style={styles.method}>
                   <Body bold size={17}>
-                    {trip.needs_card ? c.card : c.cashOrCard}
+                    {(pool ? riders.some((r) => r.needs_card) : trip.needs_card) ? c.card : c.cashOrCard}
                   </Body>
                 </View>
               </View>
+              {pool && riders.length > 1 && (
+                <View style={{ gap: 4 }}>
+                  <Body size={15}>{c.sharedOfferNote}</Body>
+                  {riders.map((r, i) => (
+                    <Body key={r.trip_id} bold size={15}>
+                      {c.stopN(i + 1)} {r.first_name} · {r.dropoff_note || r.to_zone} · {formatRand(r.fare_cents)}
+                    </Body>
+                  ))}
+                </View>
+              )}
               <View style={styles.divider} />
               <RouteSummary
                 fromLabel={c.pickUpFrom(formatDistance(offer.distance_m))}

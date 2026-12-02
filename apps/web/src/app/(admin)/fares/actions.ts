@@ -123,6 +123,42 @@ export async function savePricing(formData: FormData) {
   back(undefined, 'Saved the pricing.');
 }
 
+/** Shared rides: on or off, the charge per extra stop, the smallest share, the cap, seats and the wait. */
+export async function saveSharing(formData: FormData) {
+  const stop = randsToCents(formData.get('share_stop_cents'), 'each extra stop');
+  const min = randsToCents(formData.get('share_min_cents'), 'the smallest share');
+  for (const [v, label] of [
+    [stop, 'each extra stop'],
+    [min, 'the smallest share'],
+  ] as const) {
+    if (v === null) back(`Fill in ${label}.`);
+    if (typeof v === 'string') back(v);
+  }
+  const cap = numberIn(formData.get('share_cap_pct'), 10, 100);
+  if (cap === null || !Number.isInteger(cap)) back('The most a share can be must be a whole percent from 10 to 100.');
+  const seats = numberIn(formData.get('share_max_seats'), 2, 7);
+  if (seats === null || !Number.isInteger(seats)) back('A shared ride takes 2 to 7 people.');
+  const wait = numberIn(formData.get('share_wait_minutes'), 0, 15);
+  if (wait === null) back('The wait for others must be 0 to 15 minutes.');
+
+  const supabase = await createClient();
+  const current = await supabase.rpc('admin_fare_settings');
+  if (current.error) back(current.error.message);
+  const { error } = await supabase.rpc('admin_save_fare_settings', {
+    p: {
+      ...(current.data as Record<string, unknown>),
+      share_enabled: formData.get('share_enabled') === 'on',
+      share_stop_cents: stop,
+      share_min_cents: min,
+      share_cap_pct: cap,
+      share_max_seats: seats,
+      share_wait_seconds: Math.round(wait! * 60),
+    },
+  });
+  if (error) back(error.message);
+  back(undefined, 'Saved the shared ride settings.');
+}
+
 /** Each zone's own base fare, rate and minimum. Blank uses the default. */
 export async function saveZonePricing(formData: FormData) {
   const supabase = await createClient();

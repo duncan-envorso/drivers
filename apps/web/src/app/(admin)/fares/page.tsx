@@ -1,8 +1,8 @@
-import { fareCents, formatRand, hoursText, type Pricing } from '@drivers/shared';
+import { fareCents, formatRand, hoursText, sharePlan, shareWithinCap, type Pricing } from '@drivers/shared';
 import { createClient } from '@/lib/supabase/server';
 import { SectionBoundary } from '@/components/section-boundary';
 import type { AdminZone } from '@/lib/trips';
-import { savePricing, saveZonePricing } from './actions';
+import { savePricing, saveSharing, saveZonePricing } from './actions';
 import { ZoneEditor } from './zone-editor';
 
 const randsText = (cents: number | null | undefined) =>
@@ -13,6 +13,18 @@ const randsText = (cents: number | null | undefined) =>
       : (cents / 100).toFixed(2);
 
 const EXAMPLE_KM = [2, 5, 10, 40];
+
+/** Four riders from one gym, all heading the same way, for the shared ride example. */
+const SHARE_EXAMPLE_KM = [2, 4, 6, 9];
+
+interface Sharing {
+  share_enabled: boolean;
+  share_stop_cents: number;
+  share_min_cents: number;
+  share_cap_pct: number;
+  share_max_seats: number;
+  share_wait_seconds: number;
+}
 
 export default async function FaresPage({
   searchParams,
@@ -28,6 +40,14 @@ export default async function FaresPage({
   const zones = (zonesRes.data ?? []) as AdminZone[];
   const raw = pricingRes.data as Record<string, number | string>;
   const pricing = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, Number(v)])) as unknown as Pricing;
+  const sharing = { ...(pricing as unknown as Sharing), share_enabled: raw.share_enabled as unknown as boolean };
+  const shareSettings = { ...pricing, ...sharing };
+  const shareRiders = SHARE_EXAMPLE_KM.map((km) => ({ distanceM: km * 1000, soloCents: fareCents(km * 1000, pricing) }));
+  const sharePlanExample = sharePlan(
+    shareRiders,
+    (a, b) => Math.abs(SHARE_EXAMPLE_KM[a]! - SHARE_EXAMPLE_KM[b]!) * 1000,
+    shareSettings,
+  );
   const nightOn = pricing.night_multiplier > 1;
   const peakOn = pricing.peak_multiplier > 1;
   const percent = (m: number) => `${Math.round((m - 1) * 100)}%`;
@@ -137,6 +157,95 @@ export default async function FaresPage({
                   <td>{formatRand(fareCents(km * 1000, pricing))}</td>
                   <td>{formatRand(fareCents(km * 1000, pricing, 3))}</td>
                   {nightOn && <td>{formatRand(fareCents(km * 1000, pricing, 1, pricing.night_multiplier))}</td>}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="card">
+        <h2>Shared rides</h2>
+        <p className="muted">
+          Riders picked up at the same place ride together and each is dropped at their own stop. A rider can share with
+          strangers going their way (they see first names before booking), or start a ride friends join with a 4-digit
+          code. The driver is paid for the whole route plus each extra stop; that total is split in proportion to what
+          each rider would pay alone, so everyone saves the same share. Someone can only join if nobody already in the
+          ride pays more, and everyone pays at most the cap below. Night and busy-time rates apply as usual.
+        </p>
+        <form action={saveSharing} className="pricing-form">
+          <label className="full check">
+            <input type="checkbox" name="share_enabled" defaultChecked={sharing.share_enabled} /> Riders can share rides
+          </label>
+          <label>
+            Each extra stop (R)
+            <input
+              name="share_stop_cents"
+              defaultValue={randsText(sharing.share_stop_cents)}
+              inputMode="decimal"
+              required
+            />
+          </label>
+          <label>
+            Smallest share (R)
+            <input name="share_min_cents" defaultValue={randsText(sharing.share_min_cents)} inputMode="decimal" required />
+          </label>
+          <label>
+            Most a share can be (% of riding alone)
+            <input name="share_cap_pct" defaultValue={sharing.share_cap_pct} inputMode="numeric" required />
+          </label>
+          <label>
+            Most people in one ride
+            <input name="share_max_seats" defaultValue={sharing.share_max_seats} inputMode="numeric" required />
+          </label>
+          <label>
+            Wait for strangers to join (minutes)
+            <input
+              name="share_wait_minutes"
+              defaultValue={Math.round((sharing.share_wait_seconds / 60) * 10) / 10}
+              inputMode="decimal"
+              required
+            />
+          </label>
+          <p className="muted small full">
+            A rider sharing with strangers waits this long for others before a driver is asked; if nobody joins, they
+            ride alone at the solo price. Friends with a code get up to 10 minutes, or until the rider who started it
+            taps &ldquo;Find a driver now&rdquo;. Strangers count as the same pickup within 250 m.
+          </p>
+          <p className="full">
+            <button className="primary" type="submit">
+              Save shared rides
+            </button>
+          </p>
+        </form>
+
+        <h3>Example: four riders from one gym</h3>
+        <p className="muted small">
+          Going {SHARE_EXAMPLE_KM.join(', ')} km the same way, at the default pricing. The shared route is{' '}
+          {sharePlanExample.routeM / 1000} km and the driver collects {formatRand(sharePlanExample.totalCents)} for it
+          {shareWithinCap(sharePlanExample, shareRiders, sharing.share_cap_pct)
+            ? '.'
+            : `; with these settings someone would pay more than ${sharing.share_cap_pct}% of riding alone, so they wouldn't be matched.`}
+        </p>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Rider</th>
+                <th>Alone</th>
+                <th>Shared</th>
+                <th>Saves</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shareRiders.map((r, i) => (
+                <tr key={i}>
+                  <td>
+                    Drop-off {sharePlanExample.order.indexOf(i) + 1} · {SHARE_EXAMPLE_KM[i]} km
+                  </td>
+                  <td>{formatRand(r.soloCents)}</td>
+                  <td>{formatRand(sharePlanExample.shares[i]!)}</td>
+                  <td>{Math.round((1 - sharePlanExample.shares[i]! / r.soloCents) * 100)}%</td>
                 </tr>
               ))}
             </tbody>

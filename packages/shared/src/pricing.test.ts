@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fareCents, hoursText, roadDistanceMetres } from './pricing';
+import { fareCents, hoursText, roadDistanceMetres, sharePlan, shareWithinCap } from './pricing';
 
 // The same numbers as the database tests: R10 + R5 a km, at least R15, R10 an extra passenger.
 const p = {
@@ -94,5 +94,85 @@ describe('road distance', () => {
     const fetch = (_url: string, init?: { signal?: AbortSignal }) =>
       new Promise<never>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new Error('aborted'))));
     expect(await roadDistanceMetres(a, b, { fetch, timeoutMs: 10, routers: ['x'] })).toBeNull();
+  });
+});
+
+describe('shared rides', () => {
+  // The example from the design: R15 + R8 a km, at least R30, R10 a stop, R20 the smallest share.
+  const p = {
+    base_fare_cents: 1500,
+    per_km_cents: 800,
+    min_fare_cents: 3000,
+    extra_passenger_cents: 1000,
+    share_stop_cents: 1000,
+    share_min_cents: 2000,
+  };
+  // Four riders from a gym going 2, 4, 6 and 9 km the same way; the drop-offs
+  // are 2, 2 and 4 km apart, so the shared route is 10 km.
+  const at = [2000, 4000, 6000, 9000];
+  const lineLeg = (km: number[]) => (i: number, j: number) => Math.abs(km[i]! - km[j]!) + (i === 2 && j === 3 ? 1000 : 0);
+  const riders = at.map((d) => ({ distanceM: d, soloCents: fareCents(d, p) }));
+
+  it('works out the four-rider example', () => {
+    expect(riders.map((r) => r.soloCents)).toEqual([3100, 4700, 6300, 8700]);
+    const plan = sharePlan(riders, lineLeg(at), p);
+    expect(plan.order).toEqual([0, 1, 2, 3]);
+    expect(plan.routeM).toBe(10_000);
+    expect(plan.shares).toEqual([2000, 2500, 3400, 4600]);
+    expect(plan.totalCents).toBe(12_500);
+    expect(shareWithinCap(plan, riders, 80)).toBe(true);
+  });
+
+  it('gives the starting prices example from the README', () => {
+    const start = { ...p, base_fare_cents: 2000, per_km_cents: 600 };
+    const four = at.map((d) => ({ distanceM: d, soloCents: fareCents(d, start) }));
+    const plan = sharePlan(four, (a, b) => Math.abs(at[a]! - at[b]!), start);
+    expect(four.map((r) => r.soloCents)).toEqual([3200, 4400, 5600, 7400]);
+    // Only the first is under the R20 smallest share; the rest split what's left.
+    expect(plan.shares).toEqual([2000, 2100, 2700, 3600]);
+    expect(plan.totalCents).toBe(10_400);
+  });
+
+  it('finds the shortest order whatever order riders booked in', () => {
+    const muddled = [2, 0, 3, 1];
+    const plan = sharePlan(
+      muddled.map((i) => riders[i]!),
+      (a, b) => lineLeg(at)(muddled[a]!, muddled[b]!),
+      p,
+    );
+    expect(plan.order.map((i) => muddled[i])).toEqual([0, 1, 2, 3]);
+    expect(plan.totalCents).toBe(12_500);
+  });
+
+  it('refuses riders going opposite ways', () => {
+    // 5 km north and 5 km south: a 15 km route.
+    const two = [
+      { distanceM: 5000, soloCents: fareCents(5000, p) },
+      { distanceM: 5000, soloCents: fareCents(5000, p) },
+    ];
+    const plan = sharePlan(two, () => 10_000, p);
+    expect(plan.routeM).toBe(15_000);
+    expect(plan.shares).toEqual([7300, 7300]);
+    expect(shareWithinCap(plan, two, 80)).toBe(false);
+  });
+
+  it('lets two riders the same way share', () => {
+    const two = [riders[0]!, riders[1]!];
+    const plan = sharePlan(two, (a, b) => Math.abs(at[a]! - at[b]!), p);
+    expect(plan.routeM).toBe(4000);
+    expect(shareWithinCap(plan, two, 80)).toBe(true);
+  });
+
+  it('charges a lone rider the solo price', () => {
+    expect(sharePlan([riders[3]!], () => 0, p).shares).toEqual([8700]);
+  });
+
+  it('adds extra passengers to the total', () => {
+    const plan = sharePlan(
+      [riders[0]!, { ...riders[1]!, passengers: 2, soloCents: fareCents(4000, p, 2) }],
+      (a, b) => Math.abs(at[a]! - at[b]!),
+      p,
+    );
+    expect(plan.totalCents).toBe(1500 + 3200 + 1000 + 1000);
   });
 });

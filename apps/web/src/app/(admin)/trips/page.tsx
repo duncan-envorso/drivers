@@ -79,9 +79,19 @@ export default async function TripsPage({ searchParams }: { searchParams: Promis
                       </div>
                     )}
                     {t.pickup_note && <div className="muted small">Pickup: {t.pickup_note}</div>}
+                    {t.shared && (
+                      <div className="muted small">
+                        Shared ({t.shared.kind === 'group' ? 'friends' : 'strangers'}) · code {t.shared.code} ·{' '}
+                        {t.shared.riders} rider{t.shared.riders === 1 ? '' : 's'}
+                        {t.shared.stop ? ` · drop-off ${t.shared.stop}` : ''}
+                      </div>
+                    )}
                   </td>
                   <td>
                     {formatRand(t.fare_cents)}
+                    {t.shared?.solo_fare_cents && t.shared.solo_fare_cents > t.fare_cents ? (
+                      <div className="muted small">{formatRand(t.shared.solo_fare_cents)} alone</div>
+                    ) : null}
                     <div className="muted small">
                       {t.paid_by ? `Paid by ${t.paid_by}` : t.needs_card ? 'Wants to pay by card' : ''}
                     </div>
