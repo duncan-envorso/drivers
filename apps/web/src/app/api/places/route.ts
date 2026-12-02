@@ -1,4 +1,4 @@
-import { cleanQuery, needsGoogle, parsePhoton, photonUrl, type Place, type PlaceSuggestion } from '@drivers/shared';
+import { canAskGoogle, cleanQuery, needsGoogle, parsePhoton, photonUrl, type Place, type PlaceSuggestion } from '@drivers/shared';
 import { NextResponse } from 'next/server';
 import { cleanSession, googleAutocomplete, googleKey } from '@/lib/google-places';
 
@@ -29,6 +29,23 @@ export async function GET(request: Request) {
       : null;
   const session = cleanSession(request.headers.get('x-search-session'));
 
+  // "Can't find it? Search more": Google only. The app already has Photon's answer.
+  if (url.searchParams.get('more') === '1') {
+    if (!googleKey() || !session || !canAskGoogle(q)) {
+      return NextResponse.json({ places: [] }, { headers: { 'Cache-Control': 'no-store' } });
+    }
+    try {
+      const places = await googleAutocomplete(q, near, session);
+      return NextResponse.json({ places }, { headers: { 'Cache-Control': 'no-store' } });
+    } catch (err) {
+      console.error('google place search failed', err);
+      return NextResponse.json(
+        { places: [], error: 'Search isn’t working right now. Tap the map to set the place instead.' },
+        { status: 502, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+  }
+
   let photon: Place[] = [];
   let photonFailed = false;
   try {
@@ -43,8 +60,9 @@ export async function GET(request: Request) {
     photonFailed = true;
   }
 
-  // Asked whether or not Google is set up, so a Photon-only answer that
-  // should have had Google results is never cached.
+  // Without the button, Google is only asked for a street address whose
+  // house number OpenStreetMap lacks. Worked out whether or not Google is set
+  // up, so a Photon-only answer that should have had Google results is never cached.
   const wantsGoogle = needsGoogle(q, photon);
   let google: PlaceSuggestion[] = [];
   if (wantsGoogle && googleKey() && session) {
@@ -62,7 +80,8 @@ export async function GET(request: Request) {
     );
   }
   return NextResponse.json(
-    { places: [...google, ...photon] },
+    // canSearchMore tells the app to offer "Can't find it? Search more".
+    { places: [...google, ...photon], canSearchMore: !!googleKey() && google.length === 0 && canAskGoogle(q) },
     {
       headers: {
         'Cache-Control': wantsGoogle ? 'no-store' : 'public, s-maxage=86400, stale-while-revalidate=604800',
