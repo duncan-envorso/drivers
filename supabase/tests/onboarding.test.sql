@@ -1,47 +1,6 @@
 -- Driver onboarding: access rules, admin review and the go-online gate.
 \set QUIET on
 
-create schema test;
-create function test.as_user(p_id uuid) returns void language plpgsql as $$
-begin
-  perform set_config('request.jwt.claim.sub', p_id::text, false);
-  execute 'set role authenticated';
-end;
-$$;
-create function test.as_postgres() returns void language plpgsql as $$
-begin
-  execute 'reset role';
-  perform set_config('request.jwt.claim.sub', '', false);
-end;
-$$;
-create function test.eq(p_actual anyelement, p_expected anyelement, p_what text) returns void
-language plpgsql as $$
-begin
-  if p_actual is distinct from p_expected then
-    raise exception 'FAIL %: expected %, got %', p_what, p_expected, p_actual;
-  end if;
-  raise notice 'ok - %', p_what;
-end;
-$$;
--- Runs a statement and passes only if it fails with a message containing p_like.
-create function test.fails(p_sql text, p_like text, p_what text) returns void
-language plpgsql as $$
-begin
-  begin
-    execute p_sql;
-  exception when others then
-    if sqlerrm ilike '%' || p_like || '%' then
-      raise notice 'ok - %', p_what;
-      return;
-    end if;
-    raise exception 'FAIL %: wrong error: %', p_what, sqlerrm;
-  end;
-  raise exception 'FAIL %: statement succeeded', p_what;
-end;
-$$;
-grant usage on schema test to authenticated;
-grant execute on all functions in schema test to authenticated;
-
 \set QUIET off
 \set ON_ERROR_STOP 1
 set client_min_messages = notice;
