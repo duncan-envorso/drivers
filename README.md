@@ -2,10 +2,11 @@
 
 A free ride-hailing platform for Cape Town's outskirts, starting in Atlantis. Riders pay drivers directly; the platform handles no money.
 
-So far it has two pieces:
+So far it has three pieces:
 
 - **Driver onboarding.** Drivers sign up with their WhatsApp number, add their vehicle and upload their documents, and an admin approves or rejects each document in the dashboard. A driver can only go online while every required document is approved and in date, and is taken offline again when one expires.
 - **Ride booking and live tracking.** Riders book in the rider app at a price set by road distance and fixed when they book. The request goes to the nearest approved, online driver, one at a time. Once a driver accepts, the rider watches the car come on a map, and the driver records how the rider paid at the end.
+- **Booking on WhatsApp.** Riders without the app chat with the Hamba number: pickup, drop-off, how many people, then the fixed price and *Book*. It's the same trip, price and dispatch as the app, and the rider gets the driver's name, car and plate, a live tracking link and updates through to the fare at drop-off.
 
 ## Brand
 
@@ -72,6 +73,32 @@ The car's route is kept in `trip_locations` (one point every 30 seconds) for saf
 - Arrival times are a rough estimate from straight-line distance; there's no paid routing service.
 - There are no push notifications yet, so a driver has to have the app open to get requests.
 
+## Booking on WhatsApp
+
+A rider sends *Hi* to the Hamba number and books in the chat. No app, no download, and nothing for us to pay: Meta doesn't charge for replies inside the 24 hours after a rider's message.
+
+1. **Hi.** Buttons: *Book a ride*, *My trips*, and *Afrikaans* (or *English*). The rider's account is made from their WhatsApp number the first time, with the name on their WhatsApp profile, so the driver sees a first name. Signing in to the rider app later with the same number gives the same account.
+2. **Pickup.** WhatsApp's own *Send location* button shares where they are; or they type a street, shop or place. Typed places go through the same search as the app (OpenStreetMap first, then Google for house numbers OpenStreetMap lacks, or when it finds nothing) and come back as a list to pick from, with *Search more* to ask Google when OpenStreetMap had results.
+3. **Drop-off.** The same, searched near the pickup, or a location pin.
+4. **People.** *Just me*, *2 people* or *3 or more* (then a list up to 7).
+5. **Price.** The road distance from the same free OSRM routing, priced by the database's `price_trip` like the app: `R45 · fixed price`, distance, people and any night or busy-time rate. *Book · pay cash*, *Book · pay card* (only drivers who take card are asked) or *Cancel*. The price holds 10 minutes; if pricing changed in between, the rider is shown the new price instead of being charged it.
+6. **Booked.** `request_trip` creates the trip and dispatch starts, exactly as from the app. When a driver accepts, the rider gets the driver's first name, car, plate, a rough arrival time and a *Track your ride* button. Then *driver outside* (with the plate again), *on your way* (with the fare, how to pay and 10111), and *you're there* with the fare. If no driver is found in 5 minutes they get *Try again*, which prices the same route again.
+
+*Hi* starts over and *cancel* stops a booking from any step, or (after asking) cancels a booked ride. A booking left half way times out after 30 minutes. Taps on buttons from older messages are recognised and ignored. Sign-in codes (`DRIVE …`, `RIDE …`) work as before; an expired one gets a reply saying so.
+
+**How it fits together.** The chat is `apps/web/src/lib/ride-chat`: `chat.ts` is the conversation, written as one function with no I/O so `chat.test.ts` can walk through it, and `server.ts` connects it to Supabase, place search and the Cloud API. Where each rider is in the chat lives in `whatsapp_conversations`. The server books as the rider through `wa_*` database functions (service role only) that call the rider app's own `request_trip`, `get_trip` and `cancel_trip`, so every rule and check is the same.
+
+The rider app moves dispatch along by checking its trip every 4 seconds. A WhatsApp rider has no app doing that, so a **pg_cron job** (`whatsapp-trips`, every 10 seconds) dispatches WhatsApp trips that are still searching. When a WhatsApp trip changes status, a trigger queues the update in `whatsapp_trip_events` and asks the dashboard, through **pg_net**, to send it (`/api/whatsapp/trip-events`). The job asks again for anything not sent, up to 3 times. Updates are only sent inside the rider's 24-hour window, and an update the trip has already moved past is skipped.
+
+**Tracking page.** `/t/<link>` shows the status, the driver's first name, car and plate, the arrival estimate, pickup and drop-off, the fare, and buttons for 10111 and 112. The map stays off until the rider taps *Show map*, to save data. The link is the trip id signed with a server secret (`TRACKING_LINK_SECRET`, or the WhatsApp app secret), so it can't be guessed, and the rider can share it. It shows everything while the trip is on, only the outcome for an hour after it ends, and nothing after that. Nothing about the rider is on it. The page checks for changes every 10 seconds while it's open, using the driver's stored position (every 30 seconds) rather than Realtime.
+
+**Limits.**
+
+- While the Meta app is in development mode only the numbers on its allow list (up to 5) can chat. Going live needs a real business number and Meta business verification.
+- The temporary access token Meta gives in the developer console lasts 24 hours. For the chat to keep answering, use a System User's permanent token as `WHATSAPP_ACCESS_TOKEN`.
+- If the rider's last message is more than 24 hours old (a very long search or ride), later updates aren't sent: a message then would need a paid template.
+- isiXhosa isn't offered yet, for the same reason as in the apps.
+
 ## Running locally
 
 Needs Node 22, pnpm (`corepack enable`), Docker Desktop, and the Expo Go app on an Android phone (or an Android emulator).
@@ -119,7 +146,7 @@ curl -H "Authorization: Bearer <CRON_SECRET>" http://localhost:3000/api/cron/ref
 ```bash
 pnpm typecheck
 pnpm lint
-pnpm test       # unit tests for the shared rules and the WhatsApp sign-in
+pnpm test       # unit tests for the shared rules, the WhatsApp sign-in and the WhatsApp ride chat
 pnpm test:db    # applies the migrations to a throwaway Postgres and tests the access rules, dispatch and trips
 ```
 
@@ -132,7 +159,14 @@ Everything below has a free tier. Nothing here needs a credit card except Meta, 
 1. **Supabase.** Create a project in the region closest to South Africa, then `npx supabase link` and `npx supabase db push` to apply the migrations.
    Then in **Realtime → Settings**, turn off *Allow public access* so only private channels (with the rules above) can be used.
 2. **Vercel.** Import the repo with root directory `apps/web` and set the variables from `apps/web/.env.example`. `vercel.json` schedules the daily job at 00:00 South African time: it updates driver compliance, closes abandoned trip searches and trims old location trails.
-3. **WhatsApp.** In a Meta developer app, add WhatsApp, register the business number, and point the webhook at `https://<your-app>.vercel.app/api/whatsapp/webhook` with your `WHATSAPP_VERIFY_TOKEN`. Subscribe to the `messages` field.
+3. **WhatsApp.** In a Meta developer app, add WhatsApp, register the business number, and point the webhook at `https://<your-app>.vercel.app/api/whatsapp/webhook` with your `WHATSAPP_VERIFY_TOKEN`. Subscribe to the `messages` field. For booking on WhatsApp, also set `WHATSAPP_ACCESS_TOKEN` (a System User's permanent token), `WHATSAPP_PHONE_NUMBER_ID`, `PUBLIC_SITE_URL` and `WHATSAPP_HOOK_SECRET` in Vercel, then tell the database where to send trip updates, in the Supabase SQL editor:
+
+   ```sql
+   insert into public.whatsapp_hook (url, secret)
+   values ('https://<your-app>.vercel.app/api/whatsapp/trip-events', '<WHATSAPP_HOOK_SECRET>');
+   ```
+
+   The migration turns on pg_cron and pg_net and schedules the `whatsapp-trips` job; check it's listed under **Integrations → Cron**. If it isn't, turn on both extensions under **Database → Extensions** and run `select cron.schedule('whatsapp-trips', '10 seconds', 'select public.whatsapp_tick()');`.
 4. **First admin.** Create the user in Supabase (Authentication → Users → Add user), then run in the SQL editor: `update public.profiles set is_admin = true where id = (select id from auth.users where email = 'you@example.org');`
 5. **Fares.** Sign in to the dashboard, open **Fares**, add the zones and check the pricing. Nobody can book until there's at least one zone.
 6. **Apps.** Set the `EXPO_PUBLIC_*` variables in `apps/driver` and `apps/rider` and build each with EAS (`npx eas build -p android`).

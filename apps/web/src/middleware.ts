@@ -32,6 +32,7 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  // API routes authenticate themselves; static files need no session.
-  matcher: ['/((?!api/|_next/static|_next/image|favicon.ico).*)'],
+  // API routes authenticate themselves; static files need no session; /t/ is
+  // the riders' tracking page, opened from a signed link.
+  matcher: ['/((?!api/|t/|_next/static|_next/image|favicon.ico).*)'],
 };

@@ -1,0 +1,47 @@
+/* The rider's tracking page. Phone first: sand page, ink text, one yellow
+   status block, big plate. Works at 320px wide. */
+.track { max-width: 480px; margin: 0 auto; padding: 0 16px 32px; }
+.track-head { display: flex; align-items: center; gap: 10px; padding: 16px 0 12px; }
+.track-head .wordmark { color: var(--ink); }
+.track h1 { font-size: 1.75rem; line-height: 1.1; margin: 0 0 6px; }
+.track p { margin: 0; }
+.track .small { font-size: 0.875rem; }
+
+.track-status { background: var(--yellow); color: var(--ink); border-radius: var(--radius); padding: 18px; margin-bottom: 12px; }
+.track-status p { font-size: 1.05rem; }
+.track-status.completed { background: var(--ok-bg); color: var(--ok); }
+.track-status.cancelled, .track-status.no_drivers { background: var(--surface); border: 2px solid var(--border); }
+.track-eta { font-family: var(--font-head); font-weight: 800; font-size: 1.25rem; }
+
+.track-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; margin-bottom: 12px; }
+.track-driver { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.track-name { font-family: var(--font-head); font-weight: 800; font-size: 1.35rem; }
+.track-plate {
+  font-family: var(--font-head); font-weight: 900; font-size: 1.5rem; letter-spacing: 0.04em;
+  background: var(--yellow); border: 3px solid var(--ink); border-radius: 8px; padding: 4px 12px; white-space: nowrap;
+}
+.track-note { flex-basis: 100%; font-weight: 700; }
+
+.track-route { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0; }
+.track-route dt { color: var(--muted); font-weight: 700; }
+.track-route dd { margin: 0; overflow-wrap: anywhere; }
+
+.track-fare { display: grid; gap: 2px; }
+.track-amount { font-family: var(--font-head); font-weight: 900; font-size: 2rem; line-height: 1; }
+
+.track-map-section { margin-bottom: 12px; display: grid; gap: 6px; }
+.track-map { height: 300px; border: 2px solid var(--ink); border-radius: var(--radius); overflow: hidden; }
+.track-pin { width: 22px; height: 22px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 2px var(--ink); }
+.track-pin.pickup { background: var(--yellow); }
+.track-pin.dropoff { background: var(--ink); }
+.track-pin.car { background: var(--atlantic); width: 26px; height: 26px; }
+
+.track-button {
+  display: flex; align-items: center; justify-content: center; min-height: 52px; width: 100%;
+  font: 800 1.05rem var(--font-head); color: var(--ink); background: var(--surface);
+  border: 2px solid var(--ink); border-radius: 14px; text-decoration: none; cursor: pointer;
+}
+.track-button:hover { color: var(--ink); background: var(--highlight); }
+.track-button.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
+.track-help { display: grid; gap: 8px; margin: 4px 0 12px; }
+.track-foot { text-align: center; }

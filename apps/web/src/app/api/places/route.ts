@@ -1,6 +1,7 @@
-import { canAskGoogle, cleanQuery, needsGoogle, parsePhoton, photonUrl, type Place, type PlaceSuggestion } from '@drivers/shared';
+import { canAskGoogle, cleanQuery, needsGoogle, type Place, type PlaceSuggestion } from '@drivers/shared';
 import { NextResponse } from 'next/server';
 import { cleanSession, googleAutocomplete, googleKey } from '@/lib/google-places';
+import { searchPhoton } from '@/lib/place-search';
 
 /**
  * Place search for the rider app: GET /api/places?q=atlantis+mall&lat=-33.57&lng=18.49
@@ -49,12 +50,7 @@ export async function GET(request: Request) {
   let photon: Place[] = [];
   let photonFailed = false;
   try {
-    const res = await fetch(photonUrl(q, near), {
-      headers: { 'User-Agent': 'drivers-ride-app/1.0 (place search)' },
-      signal: AbortSignal.timeout(6000),
-    });
-    if (!res.ok) throw new Error(`Photon answered ${res.status}`);
-    photon = parsePhoton(await res.json());
+    photon = await searchPhoton(q, near);
   } catch (err) {
     console.error('place search failed', err);
     photonFailed = true;
