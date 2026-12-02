@@ -7,14 +7,17 @@ import {
   roadDistanceMetres,
   type FareQuote,
   type LatLng,
+  type Place,
 } from '@drivers/shared';
 import * as Location from 'expo-location';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { PlaceSearch } from '@/components/place-search';
 import { TripMap } from '@/components/trip-map';
 import { Body, Button, Card, ErrorText, Field, useTheme } from '@/components/ui';
 import { useAuth } from '@/lib/auth';
+import { loadRecentPlaces, rememberPlace } from '@/lib/places';
 import { supabase } from '@/lib/supabase';
 import { currentTrip, loadName, quoteFare, requestTrip, saveName } from '@/lib/trips';
 
@@ -28,7 +31,13 @@ export default function Home() {
   const [me, setMe] = useState<LatLng | null>(null);
   const [pickup, setPickup] = useState<LatLng | null>(null);
   const [dropoff, setDropoff] = useState<LatLng | null>(null);
+  // What the rider sees for each end: a place name, "Your location" or "Pin on the map".
+  const [pickupLabel, setPickupLabel] = useState<string | null>(null);
+  const [dropoffLabel, setDropoffLabel] = useState<string | null>(null);
+  // Which end a map tap sets, and whether its search is open.
   const [setting, setSetting] = useState<Setting>('dropoff');
+  const [searching, setSearching] = useState(false);
+  const [recent, setRecent] = useState<Place[]>([]);
   const [pickupNote, setPickupNote] = useState('');
   const [dropoffNote, setDropoffNote] = useState('');
   const [needsCard, setNeedsCard] = useState(false);
@@ -60,12 +69,16 @@ export default function Home() {
     if (userId) loadName(userId).then(setName);
   }, [userId]);
 
+  useEffect(() => {
+    loadRecentPlaces().then(setRecent);
+  }, []);
+
   // The pickup starts at the rider's position.
   useEffect(() => {
     (async () => {
       const perm = await Location.requestForegroundPermissionsAsync();
       if (perm.status !== 'granted') {
-        setLocationError('Allow location, or tap the map to set your pickup.');
+        setLocationError('Allow location, or search for your pickup or tap the map.');
         setSetting('pickup');
         return;
       }
@@ -74,9 +87,13 @@ export default function Home() {
         (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }));
       const p = { lat: loc.coords.latitude, lng: loc.coords.longitude };
       setMe(p);
-      setPickup((cur) => cur ?? p);
+      setPickup((cur) => {
+        if (cur) return cur;
+        setPickupLabel('Your location');
+        return p;
+      });
     })().catch(() => {
-      setLocationError('Could not find you. Tap the map to set your pickup.');
+      setLocationError('Could not find you. Search for your pickup or tap the map.');
       setSetting('pickup');
     });
   }, []);
@@ -105,17 +122,54 @@ export default function Home() {
     };
   }, [pickup, dropoff, roadM, passengers, requote]);
 
+  // A pin works where streets have no names or addresses.
   const onTap = useCallback(
     (p: LatLng) => {
+      setSearching(false);
       if (setting === 'pickup') {
         setPickup(p);
+        setPickupLabel('Pin on the map');
         setSetting('dropoff');
       } else {
         setDropoff(p);
+        setDropoffLabel('Pin on the map');
       }
     },
     [setting],
   );
+
+  function openSearch(which: Setting) {
+    setSetting(which);
+    setSearching(true);
+  }
+
+  function pickPlace(place: Place) {
+    const p = { lat: place.lat, lng: place.lng };
+    if (setting === 'pickup') {
+      setPickup(p);
+      setPickupLabel(place.name);
+      setLocationError(null);
+    } else {
+      setDropoff(p);
+      setDropoffLabel(place.name);
+    }
+    rememberPlace(place).then(setRecent);
+    // After the pickup, go straight on to where they're going.
+    if (setting === 'pickup' && !dropoff) {
+      setSetting('dropoff');
+    } else {
+      setSearching(false);
+      if (setting === 'pickup') setSetting('dropoff');
+    }
+  }
+
+  function useMyLocation() {
+    if (!me) return;
+    setPickup(me);
+    setPickupLabel('Your location');
+    setSearching(false);
+    setSetting('dropoff');
+  }
 
   const markers = useMemo(() => ({ pickup, dropoff, me }), [pickup, dropoff, me]);
 
@@ -152,34 +206,73 @@ export default function Home() {
 
   return (
     <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-      <View style={styles.toggle}>
-        {(['pickup', 'dropoff'] as const).map((s) => (
-          <Pressable
-            key={s}
-            accessibilityRole="button"
-            accessibilityState={{ selected: setting === s }}
-            onPress={() => setSetting(s)}
-            style={[
-              styles.toggleItem,
-              { borderColor: t.border, backgroundColor: setting === s ? t.accent : t.surface },
-            ]}
-          >
-            <Text style={{ color: setting === s ? t.accentText : t.text, fontWeight: '600' }}>
-              {s === 'pickup' ? 'Set pickup' : 'Set drop-off'}
-            </Text>
-          </Pressable>
-        ))}
+      <View style={[styles.ends, { borderColor: t.border, backgroundColor: t.surface }]}>
+        {(['pickup', 'dropoff'] as const).map((s) => {
+          const label = s === 'pickup' ? pickupLabel : dropoffLabel;
+          const active = setting === s;
+          return (
+            <Pressable
+              key={s}
+              accessibilityRole="button"
+              accessibilityLabel={`${s === 'pickup' ? 'Pickup' : 'Drop-off'}: ${label ?? 'not set'}. Tap to search.`}
+              accessibilityState={{ selected: active }}
+              onPress={() => openSearch(s)}
+              style={[
+                styles.end,
+                s === 'pickup' && { borderBottomWidth: StyleSheet.hairlineWidth, borderColor: t.border },
+              ]}
+            >
+              <View style={[styles.dot, { backgroundColor: s === 'pickup' ? '#0f6e5c' : '#a3261f' }]} />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: t.muted, fontSize: 13 }}>{s === 'pickup' ? 'Pickup' : 'Drop-off'}</Text>
+                <Text
+                  style={{ color: label ? t.text : t.muted, fontSize: 16, fontWeight: active ? '700' : '500' }}
+                  numberOfLines={1}
+                >
+                  {label ?? (s === 'pickup' ? 'Where are you?' : 'Where to?')}
+                </Text>
+              </View>
+            </Pressable>
+          );
+        })}
       </View>
-      <Body muted style={{ marginBottom: 8 }}>
-        {setting === 'pickup' ? 'Tap the map where you want to be picked up.' : 'Tap the map where you are going.'}
-      </Body>
+
+      {searching ? (
+        <Card>
+          <PlaceSearch
+            key={setting}
+            label={setting === 'pickup' ? 'Search for your pickup' : 'Where are you going?'}
+            near={me ?? pickup}
+            recent={recent}
+            onPick={pickPlace}
+            options={[
+              ...(setting === 'pickup' && me
+                ? [{ key: 'me', title: 'Use my current location', onPress: useMyLocation }]
+                : []),
+              {
+                key: 'map',
+                title: 'Choose on the map instead',
+                onPress: () => setSearching(false),
+              },
+            ]}
+          />
+        </Card>
+      ) : (
+        <Body muted style={{ marginBottom: 8 }}>
+          {setting === 'pickup'
+            ? 'Search above, or tap the map where you want to be picked up.'
+            : 'Search above, or tap the map where you are going.'}
+        </Body>
+      )}
 
       <TripMap markers={markers} onTap={onTap} fitKey={pickup && !dropoff ? 'pickup' : 'both'} style={styles.map} />
       <ErrorText>{locationError}</ErrorText>
 
       <Card style={{ marginTop: 12 }}>
         {!pickup || !dropoff ? (
-          <Body muted>{!pickup ? 'Set your pickup on the map.' : 'Now tap where you are going.'}</Body>
+          <Body muted>
+            {!pickup ? 'Set your pickup to see the price.' : 'Choose where you are going to see the price.'}
+          </Body>
         ) : quote ? (
           <View style={styles.quote}>
             <View style={{ flex: 1 }}>
@@ -231,9 +324,7 @@ export default function Home() {
 
       {quote && (
         <Card>
-          {!name && (
-            <Field label="Your first name (for the driver)" value={nameInput} onChangeText={setNameInput} />
-          )}
+          {!name && <Field label="Your first name (for the driver)" value={nameInput} onChangeText={setNameInput} />}
           <Field
             label="Where exactly? (optional)"
             placeholder="e.g. outside the Spar, blue gate"
@@ -267,8 +358,9 @@ export default function Home() {
 
 const styles = StyleSheet.create({
   container: { padding: 16, paddingBottom: 48 },
-  toggle: { flexDirection: 'row', gap: 8, marginBottom: 8 },
-  toggleItem: { flex: 1, borderWidth: 1, borderRadius: 999, paddingVertical: 10, alignItems: 'center' },
+  ends: { borderWidth: 1, borderRadius: 12, marginBottom: 12 },
+  end: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 10 },
+  dot: { width: 12, height: 12, borderRadius: 6 },
   map: { height: 340 },
   quote: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   fare: { fontSize: 28, fontWeight: '800' },

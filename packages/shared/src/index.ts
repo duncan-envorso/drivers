@@ -4,3 +4,4 @@ export * from './verification';
 export * from './trips';
 export * from './zones';
 export * from './pricing';
+export * from './places';
