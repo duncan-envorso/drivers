@@ -15,6 +15,10 @@ export interface Place extends LatLng {
   name: string;
   /** Suburb and town, e.g. "Saxonsea, Atlantis". */
   detail: string;
+  /** Set when the place came from Google: its position may only be kept 30 days. */
+  googlePlaceId?: string;
+  /** When the phone stored it, in ms. */
+  savedAt?: number;
 }
 
 /** West, south, east, north: the Cape peninsula and the West Coast up to Atlantis and Mamre. */
@@ -93,7 +97,7 @@ export function parsePhoton(body: unknown): Place[] {
 export const MAX_RECENT_PLACES = 6;
 
 /** Puts a place at the front of the recent list, once. */
-export function addRecentPlace(recent: Place[], place: Place): Place[] {
+export function addRecentPlace<T extends { id: string }>(recent: T[], place: T): T[] {
   return [place, ...recent.filter((p) => p.id !== place.id)].slice(0, MAX_RECENT_PLACES);
 }
 
@@ -116,23 +120,47 @@ export interface PlaceSuggestion {
   lng?: number;
   /** Set on Google suggestions: look the position up with /api/places/details. */
   googlePlaceId?: string;
+  savedAt?: number;
 }
 
 export const isResolvedPlace = (s: PlaceSuggestion): s is Place =>
   typeof s.lat === 'number' && typeof s.lng === 'number';
 
-/** The house number a search starts with, e.g. "5" in "5 Loerie Ave". */
+/** Google is only asked once the rider has typed this much. */
+export const MIN_GOOGLE_QUERY_LENGTH = 4;
+
+/** The house number a search starts with, e.g. "5" in "5 Loerie Ave" (once 3 letters of the street are typed). */
 export function leadingHouseNumber(q: string): string | null {
-  const m = q.trim().match(/^(\d{1,5}[a-z]?)\s+[a-z]/i);
+  const m = q.trim().match(/^(\d{1,5}[a-z]?)\s+[a-z]{3}/i);
   return m ? m[1]!.toLowerCase() : null;
 }
 
-/** Whether Photon's answer is good enough, or Google should be asked too. */
+/**
+ * Whether to ask Google without the rider tapping "Search more": only when
+ * the search is clearly a street address and OpenStreetMap doesn't have that
+ * house number. Everything else waits for the button.
+ */
 export function needsGoogle(q: string, photon: Place[]): boolean {
-  if (photon.length === 0) return true;
   const number = leadingHouseNumber(q);
   if (!number) return false;
   return !photon.some((p) => p.name.toLowerCase().startsWith(`${number} `));
+}
+
+/** Whether the rider may ask Google with "Search more". */
+export const canAskGoogle = (q: string) => q.trim().length >= MIN_GOOGLE_QUERY_LENGTH;
+
+/** Google lets us keep a place ID for good but its position for 30 days. */
+export const GOOGLE_POSITION_DAYS = 30;
+
+/**
+ * A stored place as it may be used now: a Google place kept longer than 30
+ * days loses its position and is looked up again (one details call) when picked.
+ */
+export function storedPlace(p: Place, now: number): PlaceSuggestion {
+  if (!p.googlePlaceId) return p;
+  const age = now - (p.savedAt ?? 0);
+  if (age <= GOOGLE_POSITION_DAYS * 86_400_000) return p;
+  return { id: p.id, name: p.name, detail: p.detail, googlePlaceId: p.googlePlaceId };
 }
 
 // Between Cape Town and Atlantis; 50 km covers both. Google's largest bias radius.

@@ -4,8 +4,10 @@ import {
   cleanQuery,
   googleAutocompleteBody,
   isResolvedPlace,
+  canAskGoogle,
   leadingHouseNumber,
   needsGoogle,
+  storedPlace,
   parseGoogleAutocomplete,
   parseGoogleDetails,
   parsePhoton,
@@ -107,7 +109,11 @@ describe('Google fallback', () => {
 
   it('asks Google only when OpenStreetMap falls short', () => {
     expect(needsGoogle('atlantis mall', [photonPlace('Atlantis Mall')])).toBe(false);
-    expect(needsGoogle('somewhere odd', [])).toBe(true);
+    // Not an address: the rider taps "Search more" if they want Google.
+    expect(needsGoogle('somewhere odd', [])).toBe(false);
+    expect(needsGoogle('5 Lo', [])).toBe(false);
+    expect(canAskGoogle('abc')).toBe(false);
+    expect(canAskGoogle('abcd')).toBe(true);
     expect(needsGoogle('5 Loerie Ave', [photonPlace('Loerie Avenue')])).toBe(true);
     expect(needsGoogle('5 Loerie Ave', [photonPlace('5 Loerie Avenue')])).toBe(false);
   });
@@ -147,6 +153,15 @@ describe('Google fallback', () => {
       lng: 18.5,
     });
     expect(parseGoogleDetails({ id: 'abc' })).toBeNull();
+  });
+
+  it('forgets a Google position after 30 days but keeps the place', () => {
+    const day = 86_400_000;
+    const g: Place = { id: 'Gabc', name: '5 Loerie Ave', detail: '', lat: -33.9, lng: 18.6, googlePlaceId: 'abc', savedAt: 0 };
+    expect(storedPlace(g, 29 * day)).toBe(g);
+    expect(storedPlace(g, 31 * day)).toEqual({ id: 'Gabc', name: '5 Loerie Ave', detail: '', googlePlaceId: 'abc' });
+    const osm = photonPlace('Atlantis Mall');
+    expect(storedPlace(osm, 400 * day)).toBe(osm);
   });
 
   it('tells resolved places from suggestions', () => {

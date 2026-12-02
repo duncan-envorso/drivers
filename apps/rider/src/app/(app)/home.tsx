@@ -7,6 +7,7 @@ import {
   type FareQuote,
   type LatLng,
   type Place,
+  type PlaceSuggestion,
 } from '@drivers/shared';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
@@ -40,7 +41,7 @@ import {
 } from '@/components/ui';
 import { useAuth } from '@/lib/auth';
 import { useCopy, useErrorText } from '@/lib/copy';
-import { loadRecentPlaces, rememberPlace } from '@/lib/places';
+import { loadRecentPlaces, loadSavedPlaces, rememberPlace, resolvePlace, savePlace, type SavedPlaces } from '@/lib/places';
 import { supabase } from '@/lib/supabase';
 import { TripError, activeAreaNames, currentTrip, loadName, quoteFare, requestTrip, saveName } from '@/lib/trips';
 
@@ -66,7 +67,8 @@ export default function Home() {
   const [setting, setSetting] = useState<End>('dropoff');
   const [searching, setSearching] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  const [recent, setRecent] = useState<Place[]>([]);
+  const [recent, setRecent] = useState<PlaceSuggestion[]>([]);
+  const [saved, setSaved] = useState<SavedPlaces>({});
   const [showMap, setShowMap] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -104,6 +106,7 @@ export default function Home() {
 
   useEffect(() => {
     loadRecentPlaces().then(setRecent);
+    loadSavedPlaces().then(setSaved);
     AsyncStorage.getItem(MAP_KEY)
       .then((v) => setShowMap(v === '1'))
       .catch(() => {});
@@ -515,6 +518,8 @@ export default function Home() {
               label={setting === 'pickup' ? c.searchPickup : c.searchDropoff}
               near={me ?? pickup}
               recent={recent}
+              saved={saved}
+              onSave={(kind, place) => savePlace(kind, place).then(setSaved)}
               onPick={pickPlace}
               options={[
                 ...(setting === 'pickup' && me ? [{ key: 'me', title: c.useMyLocation, icon: 'locate' as const, onPress: useMyLocation }] : []),
@@ -523,7 +528,7 @@ export default function Home() {
             />
           </Card>
         ) : (
-          recent.length > 0 && (
+          (recent.length > 0 || saved.home || saved.work) && (
             <View style={{ gap: 8 }}>
               <View style={styles.sectionHead}>
                 <Heading size={16}>{c.yourPlaces}</Heading>
@@ -531,21 +536,36 @@ export default function Home() {
                   {c.fixedFares}
                 </Body>
               </View>
-              {recent.slice(0, 4).map((p) => (
+              {[
+                ...(saved.home ? [{ p: saved.home, icon: 'home' as const, title: c.savedHome }] : []),
+                ...(saved.work ? [{ p: saved.work, icon: 'pin' as const, title: c.savedWork }] : []),
+                ...recent
+                  .filter((p) => p.id !== saved.home?.id && p.id !== saved.work?.id)
+                  .slice(0, 4)
+                  .map((p) => ({ p, icon: 'clock' as const, title: p.name })),
+              ].map(({ p, icon, title }) => (
                 <RowButton
-                  key={p.id}
-                  title={p.name}
-                  subtitle={p.detail}
-                  onPress={() => {
+                  key={`${icon}:${p.id}`}
+                  title={title}
+                  subtitle={title === p.name ? p.detail : p.name}
+                  onPress={async () => {
+                    // A Google place kept past 30 days is looked up again first.
+                    let place: Place;
+                    try {
+                      place = await resolvePlace(p, null);
+                    } catch {
+                      openSearch('dropoff');
+                      return;
+                    }
                     setSetting('dropoff');
-                    setDropoff({ lat: p.lat, lng: p.lng });
-                    setDropoffLabel(p.name);
-                    rememberPlace(p).then(setRecent);
+                    setDropoff({ lat: place.lat, lng: place.lng });
+                    setDropoffLabel(place.name);
+                    rememberPlace(place).then(setRecent);
                     if (pickup) setConfirming(true);
                   }}
                   left={
                     <View style={styles.placeIcon}>
-                      <Icon name="clock" size={22} />
+                      <Icon name={icon} size={22} />
                     </View>
                   }
                 />

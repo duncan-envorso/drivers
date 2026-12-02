@@ -47,6 +47,7 @@ describe('GET /api/places', () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       places: [{ id: 'W1', name: 'Atlantis Mall', detail: 'Atlantis', lat: -33.5712, lng: 18.4931 }],
+      canSearchMore: true,
     });
     expect(res.headers.get('cache-control')).toContain('s-maxage=86400');
     expect(google.googleAutocomplete).not.toHaveBeenCalled();
@@ -88,7 +89,7 @@ describe('GET /api/places', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it('still answers from Google when Photon is down', async () => {
+  it('still answers from Google for an address when Photon is down', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => new Response('busy', { status: 503 })),
@@ -109,6 +110,43 @@ describe('GET /api/places', () => {
     expect(res.status).toBe(502);
     expect((await res.json()).error).toContain('Tap the map');
     expect(res.headers.get('cache-control')).toBe('no-store');
+  });
+});
+
+describe('GET /api/places?more=1', () => {
+  it('asks Google only, when the rider taps Search more', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    google.googleKey.mockReturnValue('key');
+    google.googleAutocomplete.mockResolvedValue([fromGoogle]);
+    const res = await GET(new Request('http://x/api/places?q=Robinvale%20clinic&more=1', { headers: session }));
+    expect(await res.json()).toEqual({ places: [fromGoogle] });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(res.headers.get('cache-control')).toBe('no-store');
+  });
+
+  it('does not ask Google without a session, a key or 4 letters', async () => {
+    google.googleKey.mockReturnValue('key');
+    await GET(new Request('http://x/api/places?q=Robinvale&more=1'));
+    await GET(new Request('http://x/api/places?q=Rob&more=1', { headers: session }));
+    google.googleKey.mockReturnValue(null);
+    await GET(new Request('http://x/api/places?q=Robinvale&more=1', { headers: session }));
+    expect(google.googleAutocomplete).not.toHaveBeenCalled();
+  });
+
+  it('offers Search more only when Google is set up and was not used', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(photon('Atlantis Mall')))));
+    expect((await (await GET(new Request('http://x/api/places?q=atlantis'))).json()).canSearchMore).toBe(false);
+    google.googleKey.mockReturnValue('key');
+    expect((await (await GET(new Request('http://x/api/places?q=atlantis'))).json()).canSearchMore).toBe(true);
+  });
+
+  it('does not ask Google by itself for a search that is not an address', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ features: [] }))));
+    google.googleKey.mockReturnValue('key');
+    const res = await GET(new Request('http://x/api/places?q=Robinvale%20clinic', { headers: session }));
+    expect(google.googleAutocomplete).not.toHaveBeenCalled();
+    expect(res.headers.get('cache-control')).toContain('s-maxage');
   });
 });
 
