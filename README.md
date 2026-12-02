@@ -80,4 +80,5 @@ Everything below has a free tier. Nothing here needs a credit card except Meta, 
 1. **Supabase.** Create a project in the region closest to South Africa, then `npx supabase link` and `npx supabase db push` to apply the migrations.
 2. **Vercel.** Import the repo with root directory `apps/web` and set the variables from `apps/web/.env.example`. `vercel.json` schedules the daily compliance job at 00:00 South African time.
 3. **WhatsApp.** In a Meta developer app, add WhatsApp, register the business number, and point the webhook at `https://<your-app>.vercel.app/api/whatsapp/webhook` with your `WHATSAPP_VERIFY_TOKEN`. Subscribe to the `messages` field.
-4. **Driver app.** Set the `EXPO_PUBLIC_*` variables and build with EAS (`npx eas build -p android`).
+4. **First admin.** Create the user in Supabase (Authentication → Users → Add user), then run in the SQL editor: `update public.profiles set is_admin = true where id = (select id from auth.users where email = 'you@example.org');`
+5. **Driver app.** Set the `EXPO_PUBLIC_*` variables and build with EAS (`npx eas build -p android`).
