@@ -25,6 +25,7 @@ import {
   Label,
   Notice,
   Plate,
+  Hero,
   Screen,
   TileButton,
   colors,
@@ -155,7 +156,7 @@ export default function TripScreen() {
     const eta = !here && driverPosition ? etaMinutes(driverPosition, trip.pickup) : null;
     return (
       <Screen bg={colors.sand} edges={['bottom']}>
-        <Screen bg={colors.ink} edges={['top']} style={styles.darkHead}>
+        <Hero bg={colors.ink} style={styles.darkHead}>
           <View style={styles.headRow}>
             <View style={styles.found}>
               <View style={[styles.dotLive, here && { backgroundColor: '#3DDC84' }]} />
@@ -186,7 +187,7 @@ export default function TripScreen() {
               )}
             </View>
           )}
-        </Screen>
+        </Hero>
         <ScrollView contentContainerStyle={styles.cardsPage}>
           <Card style={{ gap: 14 }}>
             <View style={styles.inline}>
@@ -290,10 +291,10 @@ export default function TripScreen() {
     const paid = trip.paid_by === 'card' ? c.card : trip.paid_by === 'cash' ? c.cash : null;
     return (
       <Screen bg={colors.chalk} edges={['bottom']}>
-        <Screen bg={colors.yellow} edges={['top']} style={styles.yellowHead}>
+        <Hero bg={colors.yellow} style={styles.yellowHead}>
           <Display size={38}>{c.youreThere}</Display>
           <Heading size={20}>{c.goWell}</Heading>
-        </Screen>
+        </Hero>
         <ScrollView contentContainerStyle={styles.page}>
           <Card border="strong" style={styles.between}>
             <View>
@@ -356,13 +357,11 @@ function Searching() {
   }, [pulse]);
   return (
     <View style={styles.rings} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-      <Animated.View style={[styles.ringOuter, { opacity: pulse }]}>
-        <View style={styles.ringMid}>
-          <View style={styles.ringCore}>
-            <Icon name="car" size={52} color={colors.yellow} />
-          </View>
-        </View>
-      </Animated.View>
+      <Animated.View style={[styles.ringOuter, { opacity: pulse }]} />
+      <View style={styles.ringMid} />
+      <View style={styles.ringCore}>
+        <Icon name="car" size={52} color={colors.yellow} />
+      </View>
     </View>
   );
 }
@@ -406,8 +405,9 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     padding: 14,
   },
-  rings: { alignItems: 'center', marginVertical: 24 },
+  rings: { height: 260, alignItems: 'center', justifyContent: 'center', marginVertical: 16 },
   ringOuter: {
+    position: 'absolute',
     width: 260,
     height: 260,
     borderRadius: 130,
@@ -417,6 +417,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   ringMid: {
+    position: 'absolute',
     width: 190,
     height: 190,
     borderRadius: 95,
@@ -433,8 +434,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  darkHead: { flex: 0, paddingHorizontal: 22, paddingTop: 18, paddingBottom: 22, gap: 6 },
-  yellowHead: { flex: 0, paddingHorizontal: 22, paddingTop: 28, paddingBottom: 24, gap: 6 },
+  darkHead: { paddingHorizontal: 22, paddingBottom: 22, gap: 6 },
+  yellowHead: { paddingHorizontal: 22, paddingBottom: 24, gap: 6 },
   headRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   found: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   dotLive: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.yellow },

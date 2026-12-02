@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Icon, Mark } from '@/components/brand';
 import { LangSwitch } from '@/components/lang-switch';
-import { Big, Body, Button, Choice, Display, ErrorText, Field, Heading, Notice, Screen, TopBar, colors } from '@/components/ui';
+import { Big, Body, Button, Choice, Display, ErrorText, Field, Heading, Hero, Notice, Screen, TopBar, colors } from '@/components/ui';
 import { ApiError, completeWhatsAppSignIn, startWhatsAppSignIn, type StartResult } from '@/lib/api';
 import { useCopy } from '@/lib/copy';
 import { useLang } from '@/lib/lang';
@@ -85,13 +85,13 @@ export default function SignIn() {
     return (
       <Screen bg={colors.chalk} edges={['bottom']}>
         <ScrollView contentContainerStyle={{ flexGrow: 1 }}>
-          <Screen bg={colors.yellow} edges={['top']} style={styles.hero}>
+          <Hero bg={colors.yellow} style={styles.hero}>
             <Mark size={72} bg={colors.ink} fg={colors.yellow} />
             <Display size={64} style={styles.wordmark}>
               hamba
             </Display>
             <Heading size={20}>{c.tagline}</Heading>
-          </Screen>
+          </Hero>
           <View style={styles.pad}>
             <Body bold size={17}>
               {c.chooseLanguage}
@@ -213,7 +213,7 @@ export default function SignIn() {
 }
 
 const styles = StyleSheet.create({
-  hero: { flex: 0, paddingHorizontal: 28, paddingTop: 40, paddingBottom: 32, gap: 16 },
+  hero: { paddingHorizontal: 28, paddingBottom: 32, gap: 16 },
   wordmark: { letterSpacing: -2.5, lineHeight: 60 },
   pad: { padding: 24, gap: 12 },
   langChoice: { justifyContent: 'space-between', paddingHorizontal: 18 },

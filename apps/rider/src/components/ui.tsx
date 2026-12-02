@@ -22,7 +22,7 @@ import {
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
-import { SafeAreaView, type Edge } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets, type Edge } from 'react-native-safe-area-context';
 import { Icon, type IconName } from './brand';
 
 export const colors = {
@@ -113,6 +113,12 @@ export function Screen({
       {children}
     </SafeAreaView>
   );
+}
+
+/** A coloured band across the top that runs up under the status bar. */
+export function Hero({ children, bg, style }: { children: ReactNode; bg: string; style?: StyleProp<ViewStyle> }) {
+  const insets = useSafeAreaInsets();
+  return <View style={[{ backgroundColor: bg, paddingTop: insets.top + 16 }, style]}>{children}</View>;
 }
 
 /** A back arrow and a title, in place of the native header. */

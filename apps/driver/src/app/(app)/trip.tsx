@@ -15,6 +15,7 @@ import {
   Heading,
   Label,
   Notice,
+  Hero,
   Screen,
   colors,
 } from '@/components/ui';
@@ -83,7 +84,7 @@ export default function TripScreen() {
   if (riding) {
     return (
       <Screen bg={colors.chalk} edges={['bottom']}>
-        <Screen bg={colors.yellow} edges={['top']} style={styles.yellowHead}>
+        <Hero bg={colors.yellow} style={styles.yellowHead}>
           <View style={styles.between}>
             <Body bold size={15} style={{ flex: 1 }}>
               {driverStatusText(trip.status, lang)} · {trip.to_zone}
@@ -95,7 +96,7 @@ export default function TripScreen() {
           <Body bold size={17}>
             {c.agreedUpfront(trip.needs_card ? c.card : c.cashOrCard)}
           </Body>
-        </Screen>
+        </Hero>
         <ScrollView contentContainerStyle={styles.page}>
           {!!trip.dropoff_note && <Notice tone="neutral" icon="pin">{c.noteFrom(rider, trip.dropoff_note)}</Notice>}
           <View style={styles.pair}>
@@ -187,7 +188,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: 2,
     borderColor: colors.ink,
   },
-  yellowHead: { flex: 0, paddingHorizontal: 22, paddingTop: 16, paddingBottom: 22, gap: 6 },
+  yellowHead: { paddingHorizontal: 22, paddingBottom: 22, gap: 6 },
   page: { padding: 20, gap: 14 },
   footer: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 12 },
   inline: { flexDirection: 'row', alignItems: 'center', gap: 14 },

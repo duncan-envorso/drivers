@@ -1,11 +1,21 @@
-# Drivers
+# Hamba
 
-A free ride-hailing platform for Cape Town's outskirts. Riders pay drivers directly; the platform handles no money.
+A free ride-hailing platform for Cape Town's outskirts, starting in Atlantis. Riders pay drivers directly; the platform handles no money.
 
 So far it has two pieces:
 
 - **Driver onboarding.** Drivers sign up with their WhatsApp number, add their vehicle and upload their documents, and an admin approves or rejects each document in the dashboard. A driver can only go online while every required document is approved and in date, and is taken offline again when one expires.
 - **Ride booking and live tracking.** Riders book in the rider app at a price set by road distance and fixed when they book. The request goes to the nearest approved, online driver, one at a time. Once a driver accepts, the rider watches the car come on a map, and the driver records how the rider paid at the end.
+
+## Brand
+
+The product is called **Hamba** (isiXhosa for "go"). The look is built for cheap Android phones in full sun: ink text on yellow, sand and white, big type, and one big yellow button per screen.
+
+- **Colours, type and components** live in `apps/*/src/components/ui.tsx` (the same file in both apps) and `apps/web/src/app/globals.css`. Yellow `#FFC72C`, Atlantic `#0B3C5D`, Ink `#121212`, Sand `#F4EAD5`.
+- **Fonts**: Archivo (800, 900) for headings, buttons and numbers; Atkinson Hyperlegible (400, 700) for reading. Latin subsets ship inside the apps and the dashboard (about 135 KB), so nothing downloads. Licences are next to the files.
+- **Logo**: the rising H in `apps/*/src/components/brand.tsx` and `apps/web/src/components/brand.tsx`. The rider app icon is yellow, the driver app icon is ink, so drivers can tell them apart.
+- **Words**: every screen's copy is in `apps/*/src/lib/copy.ts` in English and Afrikaans, and the shared trip and document text is in `packages/shared/src/i18n.ts`. Afrikaans is written the way Atlantis speaks it ("driver", not "bestuurder"). isiXhosa is waiting for a first-language writer; don't machine-translate it.
+- **Data saver**: the rider map is off until the rider asks for it, and the choice is remembered on the phone.
 
 ## Layout
 
