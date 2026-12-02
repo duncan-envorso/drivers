@@ -28,9 +28,11 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   return (
     <>
       <header className="topbar">
-        <strong>Driver admin</strong>
+        <strong>Admin</strong>
         <nav>
           <Link href="/drivers">Drivers</Link>
+          <Link href="/trips">Trips</Link>
+          <Link href="/fares">Fares</Link>
           <span className="muted small">{user.email}</span>
           <form action={signOut}>
             <button className="link" type="submit">Sign out</button>

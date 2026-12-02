@@ -34,7 +34,7 @@ export async function POST(request: Request) {
     try {
       const confirmed = await confirmFromWhatsApp(store, message.from, message.body);
       if (confirmed && accessToken && phoneNumberId) {
-        await sendText(message.from, 'Your number is confirmed. Go back to the driver app to continue.', {
+        await sendText(message.from, 'Your number is confirmed. Go back to the app to continue.', {
           accessToken,
           phoneNumberId,
         });
