@@ -24,25 +24,42 @@ The rules live in the database (`supabase/migrations`), so the apps can't get ar
 
 ## Running locally
 
-Needs Node 22, pnpm (`corepack enable`) and Docker for the local Supabase.
+Needs Node 22, pnpm (`corepack enable`), Docker Desktop, and the Expo Go app on an Android phone (or an Android emulator).
 
 ```bash
 pnpm install
-npx supabase start          # local Postgres, Auth and Storage; applies the migrations
-cp apps/web/.env.example apps/web/.env.local       # fill in the keys `supabase start` prints
-cp apps/driver/.env.example apps/driver/.env       # same URL and anon key, plus the web app's URL
-pnpm dev:web                # dashboard and API on http://localhost:3000
-pnpm dev:driver             # Expo dev server; open in Expo Go or an emulator
+npx supabase start          # local Postgres, Auth and Storage; applies the migrations and prints the keys
 ```
 
-Without a WhatsApp number you can confirm a sign-in by calling the webhook yourself with a signed payload (see `apps/web/src/lib/phone-auth.test.ts` for the shape).
+**Dashboard and API.** Copy `apps/web/.env.example` to `apps/web/.env.local`, paste the `API URL`, `anon key` and `service_role key` that `supabase start` printed, and set `WHATSAPP_BUSINESS_NUMBER`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` and `CRON_SECRET` to any values. Then:
 
-### Creating an admin
+```bash
+pnpm --filter web create-admin you@example.org some-password
+pnpm dev:web                # http://localhost:3000
+```
 
-Admins sign in to the dashboard with email and password. Create the user in Supabase (Authentication → Users → Add user), then run in the SQL editor:
+**Driver app.** Your phone can't reach `localhost` on your computer, so use your computer's local network IP (for example `192.168.1.20`). Copy `apps/driver/.env.example` to `apps/driver/.env` and set:
 
-```sql
-update public.profiles set is_admin = true where id = (select id from auth.users where email = 'you@example.org');
+```
+EXPO_PUBLIC_SUPABASE_URL=http://192.168.1.20:54321
+EXPO_PUBLIC_SUPABASE_ANON_KEY=<anon key from supabase start>
+EXPO_PUBLIC_API_URL=http://192.168.1.20:3000
+```
+
+Then `pnpm dev:driver` and scan the QR code with Expo Go. Phone and computer must be on the same Wi-Fi.
+
+**Signing in without WhatsApp.** Enter any SA number in the app. It shows a code like `DRIVE K7PQ2M` and tries to open WhatsApp; don't send it. Instead run:
+
+```bash
+pnpm --filter web fake-whatsapp 0821234567 K7PQ2M
+```
+
+This sends the same signed message Meta would, and the app signs in within a few seconds.
+
+**Expiring a document.** To see a driver get blocked, set a document's expiry date in the past in Supabase Studio (http://localhost:54323), then run the daily job:
+
+```bash
+curl -H "Authorization: Bearer <CRON_SECRET>" http://localhost:3000/api/cron/refresh-compliance
 ```
 
 ## Checks
