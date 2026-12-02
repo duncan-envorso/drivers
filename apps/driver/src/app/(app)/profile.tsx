@@ -1,12 +1,13 @@
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
-import { Body, Button, Card, ErrorText, Field, useTheme } from '@/components/ui';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { Body, Button, Card, ErrorText, Field, Screen, TopBar, colors } from '@/components/ui';
+import { useCopy } from '@/lib/copy';
 import { useDriver } from '@/lib/driver';
 import { supabase } from '@/lib/supabase';
 
 export default function Profile() {
-  const t = useTheme();
+  const c = useCopy();
   const { data } = useDriver();
   const [form, setForm] = useState({
     fullName: '',
@@ -41,11 +42,11 @@ export default function Profile() {
     if (!data) return;
     setError(null);
     const seats = Number.parseInt(form.seats, 10);
-    if (!form.fullName.trim()) return setError('Enter your full name.');
+    if (!form.fullName.trim()) return setError(c.needName);
     if (!form.registration.trim() || !form.make.trim() || !form.model.trim()) {
-      return setError('Enter your registration number, make and model.');
+      return setError(c.needCar);
     }
-    if (!Number.isInteger(seats) || seats < 1 || seats > 16) return setError('Seats must be between 1 and 16.');
+    if (!Number.isInteger(seats) || seats < 1 || seats > 16) return setError(c.seatsRange);
 
     setSaving(true);
     try {
@@ -68,46 +69,58 @@ export default function Profile() {
       if (failed?.error) throw failed.error;
       router.back();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not save. Try again.');
+      setError(c.couldNotSave);
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-      <Card>
-        <Field label="Full name, as on your ID" value={form.fullName} onChangeText={set('fullName')} autoComplete="name" />
-      </Card>
-      <Card>
-        <Field
-          label="Registration number"
-          value={form.registration}
-          onChangeText={set('registration')}
-          autoCapitalize="characters"
-          placeholder="CA 123-456"
-        />
-        <Field label="Make" value={form.make} onChangeText={set('make')} placeholder="Toyota" />
-        <Field label="Model" value={form.model} onChangeText={set('model')} placeholder="Avanza" />
-        <Field label="Colour" value={form.colour} onChangeText={set('colour')} placeholder="White" />
-        <Field label="Passenger seats" value={form.seats} onChangeText={set('seats')} keyboardType="number-pad" />
-      </Card>
-      <Card>
-        <View style={styles.row}>
-          <View style={{ flex: 1 }}>
-            <Text style={{ color: t.text, fontSize: 16, fontWeight: '600' }}>I take card payments</Text>
-            <Body muted>Riders pay you directly. Turn this on if you have a card machine or QR code.</Body>
-          </View>
-          <Switch value={form.acceptsCard} onValueChange={set('acceptsCard')} trackColor={{ true: t.accent }} />
+    <Screen bg={colors.chalk}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+        <TopBar title={c.yourDetails} onBack={() => router.back()} backLabel={c.back} />
+        <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+          <Field label={c.fullName} value={form.fullName} onChangeText={set('fullName')} autoComplete="name" />
+          <Field
+            label={c.registration}
+            value={form.registration}
+            onChangeText={set('registration')}
+            autoCapitalize="characters"
+            placeholder="CA 123-456"
+          />
+          <Field label={c.make} value={form.make} onChangeText={set('make')} placeholder="Toyota" />
+          <Field label={c.model} value={form.model} onChangeText={set('model')} placeholder="Etios" />
+          <Field label={c.colour} value={form.colour} onChangeText={set('colour')} placeholder="Silver" />
+          <Field label={c.seats} value={form.seats} onChangeText={set('seats')} keyboardType="number-pad" />
+          <Card tint={colors.sand}>
+            <View style={styles.row}>
+              <View style={{ flex: 1 }}>
+                <Body bold>{c.takeCard}</Body>
+                <Body muted size={14}>
+                  {c.takeCardBody}
+                </Body>
+              </View>
+              <Switch
+                value={form.acceptsCard}
+                onValueChange={set('acceptsCard')}
+                trackColor={{ true: colors.ink, false: colors.dune }}
+                thumbColor={form.acceptsCard ? colors.yellow : colors.chalk}
+                accessibilityLabel={c.takeCard}
+              />
+            </View>
+          </Card>
+          <ErrorText>{error}</ErrorText>
+        </ScrollView>
+        <View style={styles.footer}>
+          <Button title={c.save} onPress={save} loading={saving} disabled={!loaded} />
         </View>
-      </Card>
-      <ErrorText>{error}</ErrorText>
-      <Button title="Save" onPress={save} loading={saving} disabled={!loaded} />
-    </ScrollView>
+      </KeyboardAvoidingView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 16, paddingBottom: 48 },
+  container: { padding: 20, paddingBottom: 24 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  footer: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 12 },
 });

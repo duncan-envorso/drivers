@@ -16,7 +16,7 @@ import { deleteZone, saveZone, type ZoneResult } from './actions';
 
 const STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const CAPE_TOWN: [number, number] = [18.6, -33.95];
-const ACCENT = '#0f6e5c';
+const ACCENT = '#121212';
 
 type Mode = 'draw' | 'paste';
 
@@ -108,18 +108,18 @@ export function ZoneEditor({ zones }: { zones: AdminZone[] }) {
           clearTimeout(slow);
           if (cancelled) return;
           m.addSource('zones', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-          m.addLayer({ id: 'zones-fill', type: 'fill', source: 'zones', paint: { 'fill-color': '#284f9e', 'fill-opacity': 0.12 } });
-          m.addLayer({ id: 'zones-line', type: 'line', source: 'zones', paint: { 'line-color': '#284f9e', 'line-width': 1.5 } });
+          m.addLayer({ id: 'zones-fill', type: 'fill', source: 'zones', paint: { 'fill-color': '#0B3C5D', 'fill-opacity': 0.12 } });
+          m.addLayer({ id: 'zones-line', type: 'line', source: 'zones', paint: { 'line-color': '#0B3C5D', 'line-width': 1.5 } });
           // Labels need the map's fonts; the zones still show without them.
           if (m.getStyle().glyphs) {
             m.addLayer({
               id: 'zones-label', type: 'symbol', source: 'zones',
               layout: { 'text-field': ['get', 'name'], 'text-size': 13, 'text-font': ['Noto Sans Regular'] },
-              paint: { 'text-color': '#284f9e', 'text-halo-color': '#fff', 'text-halo-width': 1.5 },
+              paint: { 'text-color': '#0B3C5D', 'text-halo-color': '#fff', 'text-halo-width': 1.5 },
             });
           }
           m.addSource('draft', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-          m.addLayer({ id: 'draft-fill', type: 'fill', source: 'draft', paint: { 'fill-color': ACCENT, 'fill-opacity': 0.25 } });
+          m.addLayer({ id: 'draft-fill', type: 'fill', source: 'draft', paint: { 'fill-color': '#FFC72C', 'fill-opacity': 0.4 } });
           m.addLayer({ id: 'draft-line', type: 'line', source: 'draft', paint: { 'line-color': ACCENT, 'line-width': 2.5 } });
           setMapReady(true);
         });

@@ -11,6 +11,13 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 const base = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:3000';
 const RECENT_KEY = 'recent-places';
 
+/** Why a search failed: no data connection, the search service is down, or the picked place has no position. */
+export class SearchError extends Error {
+  constructor(readonly code: 'offline' | 'down' | 'notFound') {
+    super(code === 'offline' ? 'No connection.' : code === 'down' ? 'Search is not working right now.' : 'Place not found.');
+  }
+}
+
 /** One per search box: Google bills the typing and the final pick as one session. */
 export function newSearchSession(): string {
   const hex = () =>
@@ -20,7 +27,7 @@ export function newSearchSession(): string {
   return `${hex()}${hex()}-${hex()}-${hex()}-${hex()}-${hex()}${hex()}${hex()}`;
 }
 
-/** Places matching what the rider typed, nearest first. Throws with a message to show. */
+/** Places matching what the rider typed, nearest first. Throws a SearchError. */
 export async function searchPlaces(
   query: string,
   near: LatLng | null,
@@ -40,10 +47,10 @@ export async function searchPlaces(
     res = await fetch(`${base}/api/places?${params}`, { signal, headers: { 'X-Search-Session': session } });
   } catch (e) {
     if (signal?.aborted) throw e;
-    throw new Error('No connection. Check your data, or tap the map to set the place.');
+    throw new SearchError('offline');
   }
   const data = (await res.json().catch(() => ({}))) as { places?: PlaceSuggestion[]; error?: string };
-  if (!res.ok) throw new Error(data.error ?? 'Search isn’t working right now. Tap the map instead.');
+  if (!res.ok) throw new SearchError('down');
   return data.places ?? [];
 }
 
@@ -56,11 +63,11 @@ export async function resolvePlace(s: PlaceSuggestion, session: string): Promise
       headers: { 'X-Search-Session': session },
     });
   } catch {
-    throw new Error('No connection. Check your data, or tap the map to set the place.');
+    throw new SearchError('offline');
   }
   const data = (await res.json().catch(() => ({}))) as { lat?: number; lng?: number; error?: string };
   if (!res.ok || typeof data.lat !== 'number' || typeof data.lng !== 'number') {
-    throw new Error(data.error ?? 'Couldn’t find that place on the map. Tap the map instead.');
+    throw new SearchError('notFound');
   }
   return { id: s.id, name: s.name, detail: s.detail, lat: data.lat, lng: data.lng };
 }

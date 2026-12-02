@@ -1,55 +1,101 @@
 import {
-  RIDER_STATUS_TEXT,
-  SEARCH_MINUTES,
+  distanceMetres,
   etaMinutes,
   formatDistance,
   formatRand,
   isActiveTrip,
-  type Trip,
+  riderStatusText,
 } from '@drivers/shared';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Animated, Linking, Modal, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { Icon } from '@/components/brand';
 import { TripMap } from '@/components/trip-map';
-import { Badge, Body, Button, Card, ErrorText, Title, useTheme } from '@/components/ui';
+import {
+  Avatar,
+  Badge,
+  Big,
+  Body,
+  Button,
+  Card,
+  Display,
+  ErrorText,
+  Heading,
+  Label,
+  Notice,
+  Plate,
+  Hero,
+  Screen,
+  TileButton,
+  colors,
+  fonts,
+} from '@/components/ui';
+import { useCopy, useErrorText, type Copy } from '@/lib/copy';
+import { useLang } from '@/lib/lang';
 import { cancelTrip, useTrip } from '@/lib/trips';
 
+const MAP_KEY = 'show-map';
+
 export default function TripScreen() {
-  const t = useTheme();
+  const c = useCopy();
+  const { lang } = useLang();
+  const errorText = useErrorText();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { trip, setTrip, driverPosition, live, error } = useTrip(id ?? null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [sos, setSos] = useState(false);
+  const [showMap, setShowMap] = useState(false);
+
+  useEffect(() => {
+    AsyncStorage.getItem(MAP_KEY)
+      .then((v) => setShowMap(v === '1'))
+      .catch(() => {});
+  }, []);
+
+  function toggleMap() {
+    setShowMap((on) => {
+      AsyncStorage.setItem(MAP_KEY, on ? '0' : '1').catch(() => {});
+      return !on;
+    });
+  }
 
   const status = trip?.status;
   const markers = useMemo(() => {
     if (!trip) return {};
     const driver = status === 'accepted' || status === 'arrived' || status === 'in_progress' ? driverPosition : null;
-    return {
-      pickup: status === 'in_progress' ? null : trip.pickup,
-      dropoff: trip.dropoff,
-      driver,
-    };
+    return { pickup: status === 'in_progress' ? null : trip.pickup, dropoff: trip.dropoff, driver };
   }, [trip, status, driverPosition]);
 
   if (!trip) {
     return (
-      <View style={styles.center}>
-        {error ? <ErrorText>{error}</ErrorText> : <ActivityIndicator />}
-        {error && <Button title="Back" onPress={() => router.replace('/home')} />}
-      </View>
+      <Screen>
+        <View style={styles.center}>
+          {error ? (
+            <>
+              <ErrorText>{c.somethingWrong}</ErrorText>
+              <Button title={c.backHome} onPress={() => router.replace('/home')} />
+            </>
+          ) : (
+            <ActivityIndicator color={colors.ink} size="large" />
+          )}
+        </View>
+      </Screen>
     );
   }
 
-  const canCancel = trip.status === 'searching' || trip.status === 'accepted' || trip.status === 'arrived';
-  const eta =
-    trip.status === 'accepted' && driverPosition ? etaMinutes(driverPosition, trip.pickup) : null;
+  const driverName = trip.driver?.first_name ?? '';
+  const vehicle = trip.driver?.vehicle ?? null;
+  const car = vehicle ? [vehicle.colour, vehicle.make, vehicle.model].filter(Boolean).join(' ') : '';
+  const fare = formatRand(trip.fare_cents);
+  const method = trip.needs_card ? c.cardLower : c.cashOrCardLower;
 
   function confirmCancel() {
-    Alert.alert('Cancel your ride?', trip!.driver ? 'Your driver is already on the way.' : undefined, [
-      { text: 'Keep my ride', style: 'cancel' },
+    Alert.alert(c.cancelAsk, trip!.driver ? c.cancelDriverComing(driverName) : undefined, [
+      { text: c.keepRide, style: 'cancel' },
       {
-        text: 'Cancel ride',
+        text: c.cancelRide,
         style: 'destructive',
         onPress: async () => {
           setBusy(true);
@@ -57,7 +103,7 @@ export default function TripScreen() {
           try {
             setTrip(await cancelTrip(trip!.id));
           } catch (e) {
-            setActionError(e instanceof Error ? e.message : 'Could not cancel.');
+            setActionError(errorText(e, c.couldNotCancel));
           } finally {
             setBusy(false);
           }
@@ -66,116 +112,381 @@ export default function TripScreen() {
     ]);
   }
 
-  return (
-    <ScrollView contentContainerStyle={styles.container}>
-      <Title>{RIDER_STATUS_TEXT[trip.status]}</Title>
-      <Subtitle trip={trip} eta={eta} />
-      {isActiveTrip(trip.status) && trip.status !== 'searching' && !live && (
-        <Badge tone="warn">Weak connection: the car's position may lag</Badge>
-      )}
+  function shareTrip() {
+    const message = trip!.driver
+      ? c.shareMessage({ name: driverName, car, plate: vehicle?.registration ?? '', from: trip!.from_zone, to: trip!.to_zone, fare })
+      : c.shareMessageNoDriver({ from: trip!.from_zone, to: trip!.to_zone, fare });
+    Share.share({ message }).catch(() => {});
+  }
 
-      {isActiveTrip(trip.status) && (
-        <TripMap
-          markers={markers}
-          fitKey={`${trip.status}:${markers.driver ? 'driver' : 'none'}`}
-          style={styles.map}
-        />
-      )}
+  const sosSheet = <SosSheet open={sos} onClose={() => setSos(false)} onShare={shareTrip} />;
+  const weak = isActiveTrip(trip.status) && trip.status !== 'searching' && !live;
 
-      {trip.driver && isActiveTrip(trip.status) && (
-        <Card style={{ marginTop: 12 }}>
-          <Text style={[styles.driverName, { color: t.text }]}>{trip.driver.first_name}</Text>
-          {trip.driver.vehicle && (
-            <>
-              <Body>
-                {[trip.driver.vehicle.colour, trip.driver.vehicle.make, trip.driver.vehicle.model]
-                  .filter(Boolean)
-                  .join(' ')}
-              </Body>
-              <View style={[styles.plate, { borderColor: t.text }]}>
-                <Text style={[styles.plateText, { color: t.text }]}>{trip.driver.vehicle.registration}</Text>
-              </View>
-            </>
-          )}
-          <Body muted>Check the number plate before you get in.</Body>
-        </Card>
-      )}
-
-      <Card style={isActiveTrip(trip.status) ? undefined : { marginTop: 12 }}>
-        <View style={styles.row}>
-          <View style={{ flex: 1 }}>
-            <Body>
-              {trip.from_zone} → {trip.to_zone}
-              {trip.distance_m ? ` · ${formatDistance(trip.distance_m)}` : ''}
-              {trip.passengers > 1 ? ` · ${trip.passengers} people` : ''}
-            </Body>
-            <Body muted>
-              {trip.status === 'completed'
-                ? `Paid by ${trip.paid_by}`
-                : trip.needs_card
-                  ? 'Pay the driver by card'
-                  : 'Pay the driver in cash or by card'}
-            </Body>
+  // ---------------------------------------------------------------------------
+  if (trip.status === 'searching') {
+    return (
+      <Screen bg={colors.yellow}>
+        <ScrollView contentContainerStyle={styles.page}>
+          <Body bold>
+            {trip.from_zone} → {trip.to_zone} · {fare} {trip.needs_card ? c.cardLower : c.cashLower}
+          </Body>
+          <Searching />
+          <Display size={34} center>
+            {c.finding}
+          </Display>
+          <Body size={18} center>
+            {c.findingBody}
+          </Body>
+          <View style={styles.glass}>
+            <Icon name="clock" size={22} />
+            <Body style={{ flex: 1 }}>{c.findingTime}</Body>
           </View>
-          <Text style={[styles.fare, { color: t.text }]}>{formatRand(trip.fare_cents)}</Text>
+          <ErrorText>{actionError}</ErrorText>
+        </ScrollView>
+        <View style={styles.footer}>
+          <Button title={c.cancelNoCharge} variant="outline" onPress={confirmCancel} loading={busy} />
         </View>
-      </Card>
+      </Screen>
+    );
+  }
 
-      <ErrorText>{actionError}</ErrorText>
+  // ---------------------------------------------------------------------------
+  if (trip.status === 'accepted' || trip.status === 'arrived') {
+    const here = trip.status === 'arrived';
+    const eta = !here && driverPosition ? etaMinutes(driverPosition, trip.pickup) : null;
+    return (
+      <Screen bg={colors.sand} edges={['bottom']}>
+        <Hero bg={colors.ink} style={styles.darkHead}>
+          <View style={styles.headRow}>
+            <View style={styles.found}>
+              <View style={[styles.dotLive, here && { backgroundColor: '#3DDC84' }]} />
+              <Text style={[styles.foundText, here && { color: '#3DDC84' }]}>{here ? c.driverHere : c.driverFound}</Text>
+            </View>
+            <SosButton label={c.help2} onPress={() => setSos(true)} />
+          </View>
+          <Display size={34} color={colors.chalk}>
+            {here ? c.isOutside(driverName) : c.onTheWay(driverName)}
+          </Display>
+          {here ? (
+            <Body size={18} color={colors.chalk}>
+              {c.checkPlateNow}
+            </Body>
+          ) : (
+            <View style={styles.etaRow}>
+              {eta ? (
+                <>
+                  <Big size={56} color={colors.yellow}>
+                    {c.minutes(eta)}
+                  </Big>
+                  <Body color={colors.chalk}>{c.toPickup}</Body>
+                </>
+              ) : (
+                <Body size={18} color={colors.chalk}>
+                  {c.comingNow}
+                </Body>
+              )}
+            </View>
+          )}
+        </Hero>
+        <ScrollView contentContainerStyle={styles.cardsPage}>
+          <Card style={{ gap: 14 }}>
+            <View style={styles.inline}>
+              <Avatar name={driverName} size={64} />
+              <View style={{ flex: 1 }}>
+                <Heading size={22}>{driverName}</Heading>
+              </View>
+            </View>
+            {vehicle && (
+              <View style={styles.vehicle}>
+                <Body size={16}>{car}</Body>
+                <Plate size={36}>{vehicle.registration}</Plate>
+              </View>
+            )}
+          </Card>
+          <View style={styles.tiles}>
+            <TileButton label={c.shareTrip} icon="share" onPress={shareTrip} />
+            <TileButton label={showMap ? c.hideMap : c.showMapShort} icon="map" onPress={toggleMap} />
+          </View>
+          <Notice tone="highlight" icon="alert" border>
+            <Body>
+              <Text style={{ fontFamily: fonts.bold }}>{c.checkPlate}</Text>
+            </Body>
+          </Notice>
+          {weak && <Badge tone="warn">{c.weakConnection}</Badge>}
+          {showMap && <TripMap markers={markers} fitKey={`${trip.status}:${markers.driver ? 'driver' : 'none'}`} style={styles.map} />}
+          <ErrorText>{actionError}</ErrorText>
+        </ScrollView>
+        <View style={styles.footer}>
+          <Button title={c.cancelRide} variant="quiet" onPress={confirmCancel} loading={busy} />
+        </View>
+        {sosSheet}
+      </Screen>
+    );
+  }
 
-      {canCancel && (
-        <Button title="Cancel ride" variant="secondary" onPress={confirmCancel} loading={busy} />
-      )}
-      {!isActiveTrip(trip.status) && (
-        <Button
-          title={trip.status === 'completed' ? 'Done' : 'Book again'}
-          onPress={() => router.replace('/home')}
-        />
-      )}
-    </ScrollView>
+  // ---------------------------------------------------------------------------
+  if (trip.status === 'in_progress') {
+    const total = trip.distance_m;
+    const left = driverPosition ? distanceMetres(driverPosition, trip.dropoff) * 1.3 : null;
+    const minsLeft = driverPosition ? etaMinutes(driverPosition, trip.dropoff) : null;
+    const done = total && left !== null ? Math.min(0.95, Math.max(0.05, 1 - left / total)) : null;
+    const arriveAt = minsLeft ? clock(Date.now() + minsLeft * 60_000) : null;
+    return (
+      <Screen bg={colors.chalk}>
+        <ScrollView contentContainerStyle={styles.page}>
+          <View style={styles.headRow}>
+            <Body bold muted size={15} style={{ flex: 1 }}>
+              {c.onYourWayWith(driverName, vehicle?.registration ?? '')}
+            </Body>
+            <SosButton label={c.help2} onPress={() => setSos(true)} />
+          </View>
+          <View>
+            <Display size={32}>{trip.to_zone}</Display>
+            {!!trip.dropoff_note && <Body muted>{trip.dropoff_note}</Body>}
+            {arriveAt && <Body size={18}>{c.arrivingAbout(arriveAt)}</Body>}
+          </View>
+          {done !== null && left !== null && (
+            <Card tint={colors.sand} style={{ gap: 10 }}>
+              <View style={styles.between}>
+                <Body bold size={14}>
+                  {trip.from_zone}
+                </Body>
+                <Body bold size={14}>
+                  {c.kmToGo(formatDistance(left))}
+                </Body>
+              </View>
+              <View style={styles.track} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: Math.round(done * 100) }}>
+                <View style={[styles.trackFill, { width: `${done * 100}%` }]} />
+              </View>
+              {minsLeft && <Body muted size={14}>{c.minLeft(minsLeft)}</Body>}
+            </Card>
+          )}
+          <Pressable accessibilityRole="button" onPress={shareTrip} style={styles.shareRow}>
+            <Icon name="share" size={24} />
+            <Body bold style={{ flex: 1 }}>
+              {c.shareTrip}
+            </Body>
+            <Icon name="chevron" size={22} color={colors.stone} />
+          </Pressable>
+          <Card tint={colors.sand} style={styles.inline}>
+            <Icon name={trip.needs_card ? 'card' : 'cash'} size={24} />
+            <Body style={{ flex: 1 }}>{c.youllPay(driverName, fare, method)}</Body>
+          </Card>
+          {weak && <Badge tone="warn">{c.weakConnection}</Badge>}
+          {showMap ? (
+            <TripMap markers={markers} fitKey={`${trip.status}:${markers.driver ? 'driver' : 'none'}`} style={styles.map} />
+          ) : null}
+          <Button title={showMap ? c.hideMap : c.showMap} icon="map" variant="quiet" onPress={toggleMap} />
+        </ScrollView>
+        <View style={styles.footer}>
+          <Button title={c.needHelp} icon="shield" variant="danger" onPress={() => setSos(true)} />
+        </View>
+        {sosSheet}
+      </Screen>
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  if (trip.status === 'completed') {
+    const paid = trip.paid_by === 'card' ? c.card : trip.paid_by === 'cash' ? c.cash : null;
+    return (
+      <Screen bg={colors.chalk} edges={['bottom']}>
+        <Hero bg={colors.yellow} style={styles.yellowHead}>
+          <Display size={38}>{c.youreThere}</Display>
+          <Heading size={20}>{c.goWell}</Heading>
+        </Hero>
+        <ScrollView contentContainerStyle={styles.page}>
+          <Card border="strong" style={styles.between}>
+            <View>
+              <Label>{c.payDirectly(driverName)}</Label>
+              <Big size={52}>{fare}</Big>
+              <Body bold size={15}>
+                {paid ? c.paidBy(paid.toLowerCase()) : trip.needs_card ? c.card : `${c.cash} / ${c.card}`}
+              </Body>
+            </View>
+            <Icon name={trip.paid_by === 'card' || trip.needs_card ? 'card' : 'cash'} size={44} />
+          </Card>
+        </ScrollView>
+        <View style={styles.footer}>
+          <Button title={c.done} variant="dark" onPress={() => router.replace('/home')} />
+        </View>
+      </Screen>
+    );
+  }
+
+  // cancelled or no_drivers
+  return (
+    <Screen>
+      <ScrollView contentContainerStyle={styles.page}>
+        <View style={styles.notHere}>
+          <Icon name={trip.status === 'no_drivers' ? 'car' : 'cross'} size={56} color={colors.stone} strokeWidth={2} />
+        </View>
+        <Display size={32}>{trip.status === 'no_drivers' ? riderStatusText(trip.status, lang) : c.cancelledTitle}</Display>
+        <Body size={18}>
+          {trip.status === 'no_drivers'
+            ? c.noDrivers
+            : trip.cancelled_by_rider
+              ? c.youCancelled
+              : c.driverCancelled}
+        </Body>
+      </ScrollView>
+      <View style={styles.footer}>
+        <Button title={c.bookAgain} onPress={() => router.replace('/home')} />
+      </View>
+    </Screen>
   );
 }
 
-function Subtitle({ trip, eta }: { trip: Trip; eta: number | null }) {
-  switch (trip.status) {
-    case 'searching':
-      return (
-        <View style={styles.searching}>
-          <ActivityIndicator />
-          <Body muted>Asking the nearest drivers one at a time. This can take a few minutes.</Body>
+function clock(ms: number) {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/** Rings round a car, fading in and out: the only motion in the app. */
+function Searching() {
+  const pulse = useRef(new Animated.Value(0.35)).current;
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, { toValue: 1, duration: 900, useNativeDriver: true }),
+        Animated.timing(pulse, { toValue: 0.35, duration: 900, useNativeDriver: true }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [pulse]);
+  return (
+    <View style={styles.rings} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <Animated.View style={[styles.ringOuter, { opacity: pulse }]} />
+      <View style={styles.ringMid} />
+      <View style={styles.ringCore}>
+        <Icon name="car" size={52} color={colors.yellow} />
+      </View>
+    </View>
+  );
+}
+
+function SosButton({ label, onPress }: { label: string; onPress: () => void }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={`SOS, ${label}`} onPress={onPress} style={styles.sos}>
+      <Text style={styles.sosText}>SOS</Text>
+    </Pressable>
+  );
+}
+
+function SosSheet({ open, onClose, onShare }: { open: boolean; onClose: () => void; onShare: () => void }) {
+  const c: Copy = useCopy();
+  return (
+    <Modal transparent visible={open} animationType="fade" onRequestClose={onClose}>
+      <View style={styles.backdrop}>
+        <View style={styles.sheet}>
+          <Display size={26}>{c.getHelp}</Display>
+          <Body color={colors.ink2}>{c.getHelpBody}</Body>
+          <Button title={c.callPolice} icon="phone" variant="danger" onPress={() => Linking.openURL('tel:10111').catch(() => {})} />
+          <Button title={c.callEmergency} icon="phone" variant="dark" onPress={() => Linking.openURL('tel:112').catch(() => {})} />
+          <Button title={c.sendLocation} icon="share" variant="outline" size="medium" onPress={onShare} />
+          <Button title={c.imOk} variant="quiet" onPress={onClose} />
         </View>
-      );
-    case 'accepted':
-      return <Body muted>{eta ? `About ${eta} min away` : 'On the way to you'}</Body>;
-    case 'arrived':
-      return <Body muted>Your driver is waiting at the pickup.</Body>;
-    case 'in_progress':
-      return <Body muted>Enjoy the ride.</Body>;
-    case 'completed':
-      return <Body muted>Pay your driver {formatRand(trip.fare_cents)} if you haven&apos;t yet. Thanks for riding.</Body>;
-    case 'cancelled':
-      return (
-        <Body muted>
-          {trip.cancelled_by_rider ? 'You cancelled this ride.' : trip.cancel_reason || 'The driver cancelled.'}
-        </Body>
-      );
-    case 'no_drivers':
-      return (
-        <Body muted>
-          Nobody nearby could take your ride within {SEARCH_MINUTES} minutes. Try again shortly.
-        </Body>
-      );
-  }
+      </View>
+    </Modal>
+  );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 16, paddingBottom: 48 },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 16 },
-  map: { height: 320, marginTop: 12 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  fare: { fontSize: 26, fontWeight: '800' },
-  driverName: { fontSize: 20, fontWeight: '700', marginBottom: 2 },
-  plate: { alignSelf: 'flex-start', borderWidth: 2, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 2, marginVertical: 8 },
-  plateText: { fontSize: 18, fontWeight: '800', letterSpacing: 1 },
-  searching: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 20, gap: 12 },
+  page: { flexGrow: 1, padding: 22, gap: 18 },
+  cardsPage: { padding: 16, gap: 12 },
+  footer: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 16 },
+  glass: {
+    flexDirection: 'row',
+    gap: 10,
+    alignItems: 'center',
+    backgroundColor: 'rgba(255,255,255,0.7)',
+    borderRadius: 14,
+    padding: 14,
+  },
+  rings: { height: 260, alignItems: 'center', justifyContent: 'center', marginVertical: 16 },
+  ringOuter: {
+    position: 'absolute',
+    width: 260,
+    height: 260,
+    borderRadius: 130,
+    borderWidth: 3,
+    borderColor: 'rgba(18,18,18,0.25)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ringMid: {
+    position: 'absolute',
+    width: 190,
+    height: 190,
+    borderRadius: 95,
+    borderWidth: 3,
+    borderColor: 'rgba(18,18,18,0.4)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ringCore: {
+    width: 120,
+    height: 120,
+    borderRadius: 60,
+    backgroundColor: colors.ink,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  darkHead: { paddingHorizontal: 22, paddingBottom: 22, gap: 6 },
+  yellowHead: { paddingHorizontal: 22, paddingBottom: 24, gap: 6 },
+  headRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  found: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  dotLive: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.yellow },
+  foundText: { fontFamily: fonts.bold, fontSize: 15, color: colors.yellow },
+  etaRow: { flexDirection: 'row', alignItems: 'baseline', gap: 10, marginTop: 4 },
+  inline: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  between: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  vehicle: { borderTopWidth: 1, borderColor: colors.dune, paddingTop: 14, gap: 2 },
+  tiles: { flexDirection: 'row', gap: 8 },
+  map: { height: 280 },
+  track: { height: 14, backgroundColor: colors.dune, borderRadius: 999, overflow: 'hidden' },
+  trackFill: { height: '100%', backgroundColor: colors.ink, borderRadius: 999 },
+  shareRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderWidth: 2,
+    borderColor: colors.dune,
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    minHeight: 60,
+  },
+  sos: {
+    backgroundColor: colors.bad,
+    borderRadius: 12,
+    height: 44,
+    minWidth: 64,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sosText: { fontFamily: fonts.heading, fontSize: 15, color: colors.chalk },
+  notHere: {
+    alignSelf: 'center',
+    width: 160,
+    height: 160,
+    borderRadius: 80,
+    borderWidth: 4,
+    borderStyle: 'dashed',
+    borderColor: colors.stone,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginVertical: 8,
+  },
+  backdrop: { flex: 1, backgroundColor: 'rgba(18,18,18,0.6)', justifyContent: 'flex-end' },
+  sheet: {
+    backgroundColor: colors.chalk,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 22,
+    paddingBottom: 32,
+    gap: 10,
+  },
 });

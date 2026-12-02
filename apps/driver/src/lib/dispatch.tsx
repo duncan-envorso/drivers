@@ -22,6 +22,7 @@ import {
 } from 'react';
 import { AppState, Vibration } from 'react-native';
 import { useAuth } from './auth';
+import { HintError } from './errors';
 import { supabase } from './supabase';
 
 /**
@@ -41,8 +42,8 @@ const FALLBACK_POLL_MS = 10_000;
 
 interface DispatchState {
   current: DriverCurrent | null;
-  /** Problems with location permission or GPS. */
-  locationError: string | null;
+  /** Problems with location: no permission, no GPS signal, or it wouldn't start. */
+  locationError: 'denied' | 'gps' | 'failed' | null;
   /** True while Realtime is connected; when false the app polls instead. */
   live: boolean;
   refresh: () => Promise<void>;
@@ -61,8 +62,9 @@ export const useDispatch = () => {
   return ctx;
 };
 
-function messageFor(error: { message: string; hint?: string | null }) {
-  return (error.hint && TRIP_ERROR_MESSAGES[error.hint]) || error.message;
+function fail(error: { message: string; hint?: string | null }): never {
+  const hint = error.hint ?? null;
+  throw new HintError((hint && TRIP_ERROR_MESSAGES[hint]) || error.message, hint);
 }
 
 export function DispatchProvider({ children }: { children: ReactNode }) {
@@ -70,7 +72,7 @@ export function DispatchProvider({ children }: { children: ReactNode }) {
   const userId = session?.user.id ?? null;
   const [online, setOnline] = useState(false);
   const [current, setCurrent] = useState<DriverCurrent | null>(null);
-  const [locationError, setLocationError] = useState<string | null>(null);
+  const [locationError, setLocationError] = useState<'denied' | 'gps' | 'failed' | null>(null);
   const [live, setLive] = useState(false);
 
   const position = useRef<(LatLng & { heading: number | null; accuracy: number | null }) | null>(null);
@@ -103,7 +105,7 @@ export function DispatchProvider({ children }: { children: ReactNode }) {
     (async () => {
       const perm = await Location.requestForegroundPermissionsAsync();
       if (perm.status !== 'granted') {
-        setLocationError('Allow location so riders near you can find you.');
+        setLocationError('denied');
         return;
       }
       setLocationError(null);
@@ -117,10 +119,10 @@ export function DispatchProvider({ children }: { children: ReactNode }) {
             accuracy: loc.coords.accuracy ?? null,
           };
         },
-        () => setLocationError('Your GPS is off or has no signal.'),
+        () => setLocationError('gps'),
       );
       if (cancelled) sub.remove();
-    })().catch(() => setLocationError('Could not start location.'));
+    })().catch(() => setLocationError('failed'));
     return () => {
       cancelled = true;
       sub?.remove();
@@ -233,10 +235,10 @@ export function DispatchProvider({ children }: { children: ReactNode }) {
   const respond = useCallback(
     async (offerId: string, accept: boolean) => {
       const { data, error } = await supabase.rpc('respond_to_offer', { p_offer_id: offerId, p_accept: accept });
-      if (error) throw new Error(messageFor(error));
+      if (error) fail(error);
       const next = data as DriverCurrent;
       apply(next);
-      if (accept && next.offer_gone) throw new Error('Too late: this request has gone to another driver.');
+      if (accept && next.offer_gone) throw new HintError('Too late: this request has gone to another driver.', 'offer_gone');
     },
     [apply],
   );
@@ -245,7 +247,7 @@ export function DispatchProvider({ children }: { children: ReactNode }) {
     async (to: TripStatus, paidBy?: PaymentMethod) => {
       if (!tripId) return;
       const { error } = await supabase.rpc('advance_trip', { p_trip_id: tripId, p_to: to, p_paid_by: paidBy ?? null });
-      if (error) throw new Error(messageFor(error));
+      if (error) fail(error);
       await refresh();
     },
     [tripId, refresh],
@@ -255,7 +257,7 @@ export function DispatchProvider({ children }: { children: ReactNode }) {
     async (reason?: string) => {
       if (!tripId) return;
       const { error } = await supabase.rpc('cancel_trip', { p_trip_id: tripId, p_reason: reason ?? null });
-      if (error) throw new Error(messageFor(error));
+      if (error) fail(error);
       await refresh();
     },
     [tripId, refresh],

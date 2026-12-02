@@ -1,6 +1,5 @@
 import {
   MAX_PASSENGERS,
-  TRIP_ERROR_MESSAGES,
   formatDistance,
   formatRand,
   isActiveTrip,
@@ -9,22 +8,51 @@ import {
   type LatLng,
   type Place,
 } from '@drivers/shared';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { ActivityIndicator, BackHandler, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Icon, Wordmark } from '@/components/brand';
+import { LangSwitch } from '@/components/lang-switch';
 import { PlaceSearch } from '@/components/place-search';
 import { TripMap } from '@/components/trip-map';
-import { Body, Button, Card, ErrorText, Field, useTheme } from '@/components/ui';
+import {
+  Badge,
+  Big,
+  Body,
+  Button,
+  Card,
+  Choice,
+  Display,
+  ErrorText,
+  Field,
+  Heading,
+  Label,
+  Notice,
+  RouteSummary,
+  RowButton,
+  Screen,
+  Stepper,
+  TopBar,
+  colors,
+  fonts,
+} from '@/components/ui';
 import { useAuth } from '@/lib/auth';
+import { useCopy, useErrorText } from '@/lib/copy';
 import { loadRecentPlaces, rememberPlace } from '@/lib/places';
 import { supabase } from '@/lib/supabase';
-import { currentTrip, loadName, quoteFare, requestTrip, saveName } from '@/lib/trips';
+import { TripError, activeAreaNames, currentTrip, loadName, quoteFare, requestTrip, saveName } from '@/lib/trips';
 
-type Setting = 'pickup' | 'dropoff';
+type End = 'pickup' | 'dropoff';
+const MAP_KEY = 'show-map';
+
+/** Rough minutes for a road distance, for "about 9 min". */
+const minutesFor = (metres: number) => Math.max(1, Math.round(metres / 500));
 
 export default function Home() {
-  const t = useTheme();
+  const c = useCopy();
+  const errorText = useErrorText();
   const { session } = useAuth();
   const userId = session?.user.id ?? '';
 
@@ -34,22 +62,27 @@ export default function Home() {
   // What the rider sees for each end: a place name, "Your location" or "Pin on the map".
   const [pickupLabel, setPickupLabel] = useState<string | null>(null);
   const [dropoffLabel, setDropoffLabel] = useState<string | null>(null);
-  // Which end a map tap sets, and whether its search is open.
-  const [setting, setSetting] = useState<Setting>('dropoff');
+  // Which end a map tap or search sets, and whether the search is open.
+  const [setting, setSetting] = useState<End>('dropoff');
   const [searching, setSearching] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [recent, setRecent] = useState<Place[]>([]);
+  const [showMap, setShowMap] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
   const [pickupNote, setPickupNote] = useState('');
   const [dropoffNote, setDropoffNote] = useState('');
   const [needsCard, setNeedsCard] = useState(false);
   const [name, setName] = useState<string | null>(null);
   const [nameInput, setNameInput] = useState('');
-
   const [passengers, setPassengers] = useState(1);
+
   // undefined while routing is being asked; null when it couldn't say.
   const [roadM, setRoadM] = useState<number | null | undefined>(undefined);
   const [requote, setRequote] = useState(0);
   const [quote, setQuote] = useState<FareQuote | null>(null);
-  const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [quoteError, setQuoteError] = useState<unknown>(null);
+  const [areas, setAreas] = useState<string[]>([]);
   const [locationError, setLocationError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -71,14 +104,24 @@ export default function Home() {
 
   useEffect(() => {
     loadRecentPlaces().then(setRecent);
+    AsyncStorage.getItem(MAP_KEY)
+      .then((v) => setShowMap(v === '1'))
+      .catch(() => {});
   }, []);
+
+  function toggleMap() {
+    setShowMap((on) => {
+      AsyncStorage.setItem(MAP_KEY, on ? '0' : '1').catch(() => {});
+      return !on;
+    });
+  }
 
   // The pickup starts at the rider's position.
   useEffect(() => {
     (async () => {
       const perm = await Location.requestForegroundPermissionsAsync();
       if (perm.status !== 'granted') {
-        setLocationError('Allow location, or search for your pickup or tap the map.');
+        setLocationError('denied');
         setSetting('pickup');
         return;
       }
@@ -89,11 +132,11 @@ export default function Home() {
       setMe(p);
       setPickup((cur) => {
         if (cur) return cur;
-        setPickupLabel('Your location');
+        setPickupLabel(null); // shown as "Your location"
         return p;
       });
     })().catch(() => {
-      setLocationError('Could not find you. Search for your pickup or tap the map.');
+      setLocationError('failed');
       setSetting('pickup');
     });
   }, []);
@@ -116,11 +159,35 @@ export default function Home() {
     let stale = false;
     quoteFare(pickup, dropoff, roadM, passengers)
       .then((q) => !stale && setQuote(q))
-      .catch((e) => !stale && setQuoteError(e instanceof Error ? e.message : 'Could not get a fare.'));
+      .catch((e) => !stale && setQuoteError(e ?? new Error('quote failed')));
     return () => {
       stale = true;
     };
   }, [pickup, dropoff, roadM, passengers, requote]);
+
+  const outsideHint =
+    quoteError instanceof TripError && quoteError.hint?.startsWith('outside_area') ? quoteError.hint : null;
+
+  // The areas we serve, for the "not there yet" screen. A small read, only when needed.
+  useEffect(() => {
+    if (outsideHint && areas.length === 0) activeAreaNames().then(setAreas).catch(() => {});
+  }, [outsideHint, areas.length]);
+
+  // Android back steps out of search or the confirm screen before leaving the app.
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (searching) {
+        setSearching(false);
+        return true;
+      }
+      if (confirming) {
+        setConfirming(false);
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [searching, confirming]);
 
   // A pin works where streets have no names or addresses.
   const onTap = useCallback(
@@ -128,50 +195,76 @@ export default function Home() {
       setSearching(false);
       if (setting === 'pickup') {
         setPickup(p);
-        setPickupLabel('Pin on the map');
+        setPickupLabel(c.pinOnMap);
+        setLocationError(null);
         setSetting('dropoff');
       } else {
         setDropoff(p);
-        setDropoffLabel('Pin on the map');
+        setDropoffLabel(c.pinOnMap);
+        setConfirming(true);
       }
     },
-    [setting],
+    [setting, c.pinOnMap],
   );
 
-  function openSearch(which: Setting) {
+  function openSearch(which: End) {
     setSetting(which);
     setSearching(true);
   }
 
   function pickPlace(place: Place) {
     const p = { lat: place.lat, lng: place.lng };
+    rememberPlace(place).then(setRecent);
     if (setting === 'pickup') {
       setPickup(p);
       setPickupLabel(place.name);
       setLocationError(null);
+      setSetting('dropoff');
+      // After the pickup, go straight on to where they're going.
+      if (!dropoff) return;
+      setSearching(false);
+      setConfirming(true);
     } else {
       setDropoff(p);
       setDropoffLabel(place.name);
-    }
-    rememberPlace(place).then(setRecent);
-    // After the pickup, go straight on to where they're going.
-    if (setting === 'pickup' && !dropoff) {
-      setSetting('dropoff');
-    } else {
       setSearching(false);
-      if (setting === 'pickup') setSetting('dropoff');
+      if (pickup) setConfirming(true);
     }
   }
 
   function useMyLocation() {
     if (!me) return;
     setPickup(me);
-    setPickupLabel('Your location');
-    setSearching(false);
+    setPickupLabel(null);
     setSetting('dropoff');
+    setLocationError(null);
+    if (dropoff) {
+      setSearching(false);
+      setConfirming(true);
+    }
+  }
+
+  function chooseOnMap() {
+    setSearching(false);
+    if (!showMap) toggleMap();
+  }
+
+  /** Back from "not there yet": clear the end that's outside and look again. */
+  function chooseAnother() {
+    setConfirming(false);
+    if (outsideHint === 'outside_area_pickup') {
+      setPickup(null);
+      setPickupLabel(null);
+      openSearch('pickup');
+    } else {
+      setDropoff(null);
+      setDropoffLabel(null);
+      openSearch('dropoff');
+    }
   }
 
   const markers = useMemo(() => ({ pickup, dropoff, me }), [pickup, dropoff, me]);
+  const pickupText = pickup ? (pickupLabel ?? c.yourLocation) : null;
 
   async function book() {
     if (!pickup || !dropoff || !quote) return;
@@ -179,7 +272,10 @@ export default function Home() {
     setError(null);
     try {
       if (!name) {
-        if (nameInput.trim().length < 2) throw new Error('Tell your driver your name.');
+        if (nameInput.trim().length < 2) {
+          setError(c.nameNeeded);
+          return;
+        }
         await saveName(userId, nameInput);
         setName(nameInput.trim());
       }
@@ -195,178 +291,395 @@ export default function Home() {
       });
       router.replace({ pathname: '/trip/[id]', params: { id: trip.id } });
     } catch (e) {
-      const message = e instanceof Error ? e.message : 'Could not book. Try again.';
-      setError(message);
+      setError(errorText(e));
       // The price moved (e.g. the night rate started): show the new one.
-      if (message === TRIP_ERROR_MESSAGES.fare_changed) setRequote((n) => n + 1);
+      if (e instanceof TripError && e.hint === 'fare_changed') setRequote((n) => n + 1);
     } finally {
       setBusy(false);
     }
   }
 
-  return (
-    <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-      <View style={[styles.ends, { borderColor: t.border, backgroundColor: t.surface }]}>
-        {(['pickup', 'dropoff'] as const).map((s) => {
-          const label = s === 'pickup' ? pickupLabel : dropoffLabel;
-          const active = setting === s;
-          return (
-            <Pressable
-              key={s}
-              accessibilityRole="button"
-              accessibilityLabel={`${s === 'pickup' ? 'Pickup' : 'Drop-off'}: ${label ?? 'not set'}. Tap to search.`}
-              accessibilityState={{ selected: active }}
-              onPress={() => openSearch(s)}
-              style={[
-                styles.end,
-                s === 'pickup' && { borderBottomWidth: StyleSheet.hairlineWidth, borderColor: t.border },
-              ]}
-            >
-              <View style={[styles.dot, { backgroundColor: s === 'pickup' ? '#0f6e5c' : '#a3261f' }]} />
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: t.muted, fontSize: 13 }}>{s === 'pickup' ? 'Pickup' : 'Drop-off'}</Text>
-                <Text
-                  style={{ color: label ? t.text : t.muted, fontSize: 16, fontWeight: active ? '700' : '500' }}
-                  numberOfLines={1}
-                >
-                  {label ?? (s === 'pickup' ? 'Where are you?' : 'Where to?')}
-                </Text>
+  // ---------------------------------------------------------------------------
+  // Not there yet
+  // ---------------------------------------------------------------------------
+  if (confirming && outsideHint) {
+    return (
+      <Screen>
+        <TopBar onBack={chooseAnother} backLabel={c.back} />
+        <ScrollView contentContainerStyle={styles.page}>
+          <View style={styles.notHere}>
+            <Icon name="pin" size={64} color={colors.stone} strokeWidth={2} />
+          </View>
+          <Display size={32}>
+            {outsideHint === 'outside_area_pickup' ? c.notThereYetPickup : c.notThereYetDropoff(dropoffLabel === c.pinOnMap ? null : dropoffLabel)}
+          </Display>
+          <Body size={18}>{c.growing}</Body>
+          {areas.length > 0 && (
+            <View style={{ gap: 10 }}>
+              <Body bold size={15}>
+                {c.whereWeGo}
+              </Body>
+              <View style={styles.chips}>
+                {areas.map((a) => (
+                  <View key={a} style={styles.chip}>
+                    <Text style={styles.chipText}>{a}</Text>
+                  </View>
+                ))}
               </View>
-            </Pressable>
-          );
-        })}
-      </View>
+            </View>
+          )}
+        </ScrollView>
+        <View style={styles.footer}>
+          <Button title={c.chooseAnother} onPress={chooseAnother} />
+        </View>
+      </Screen>
+    );
+  }
 
-      {searching ? (
-        <Card>
-          <PlaceSearch
-            key={setting}
-            label={setting === 'pickup' ? 'Search for your pickup' : 'Where are you going?'}
-            near={me ?? pickup}
-            recent={recent}
-            onPick={pickPlace}
-            options={[
-              ...(setting === 'pickup' && me
-                ? [{ key: 'me', title: 'Use my current location', onPress: useMyLocation }]
-                : []),
-              {
-                key: 'map',
-                title: 'Choose on the map instead',
-                onPress: () => setSearching(false),
-              },
-            ]}
-          />
-        </Card>
-      ) : (
-        <Body muted style={{ marginBottom: 8 }}>
-          {setting === 'pickup'
-            ? 'Search above, or tap the map where you want to be picked up.'
-            : 'Search above, or tap the map where you are going.'}
-        </Body>
-      )}
+  // ---------------------------------------------------------------------------
+  // Check your ride
+  // ---------------------------------------------------------------------------
+  if (confirming && pickup && dropoff) {
+    const fare = quote ? formatRand(quote.fare_cents) : null;
+    return (
+      <Screen bg={colors.chalk}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+          <TopBar title={c.checkRide} onBack={() => setConfirming(false)} backLabel={c.back} />
+          <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
+            <Card tint={colors.sand}>
+              <RouteSummary
+                fromLabel={c.from}
+                from={pickupText ?? ''}
+                toLabel={c.to}
+                to={dropoffLabel ?? ''}
+                toSub={quote ? c.aboutMin(formatDistance(quote.distance_m), minutesFor(quote.distance_m)) : null}
+              />
+            </Card>
 
-      <TripMap markers={markers} onTap={onTap} fitKey={pickup && !dropoff ? 'pickup' : 'both'} style={styles.map} />
-      <ErrorText>{locationError}</ErrorText>
+            {quote ? (
+              <>
+                <View style={styles.fareRow}>
+                  <View>
+                    <Label>{c.yourFare}</Label>
+                    <Big size={72}>{fare}</Big>
+                  </View>
+                  <Badge tone="ok">{c.fixedPrice}</Badge>
+                </View>
+                <Body color={colors.ink2}>
+                  {c.wontChange}
+                  {quote.time_band === 'night' ? ` ${c.nightRate}` : quote.time_band === 'peak' ? ` ${c.busyRate}` : ''}
+                  {quote.passengers > 1 ? ` ${c.forPeople(quote.passengers)}` : ''}
+                </Body>
+              </>
+            ) : quoteError ? (
+              <>
+                <ErrorText>{errorText(quoteError, c.fareFailed)}</ErrorText>
+                <Button title={c.tryAgain} variant="outline" size="medium" onPress={() => setRequote((n) => n + 1)} />
+              </>
+            ) : (
+              <View style={styles.working}>
+                <ActivityIndicator color={colors.ink} />
+                <Body bold>{c.workingOutFare}</Body>
+              </View>
+            )}
 
-      <Card style={{ marginTop: 12 }}>
-        {!pickup || !dropoff ? (
-          <Body muted>
-            {!pickup ? 'Set your pickup to see the price.' : 'Choose where you are going to see the price.'}
-          </Body>
-        ) : quote ? (
-          <View style={styles.quote}>
-            <View style={{ flex: 1 }}>
-              <Body>
-                {formatDistance(quote.distance_m)}
-                {quote.distance_source === 'estimate' ? ' (about)' : ''} · {quote.from_zone}
-                {quote.to_zone !== quote.from_zone ? ` → ${quote.to_zone}` : ''}
+            <View style={styles.inline}>
+              <Body bold style={{ flex: 1 }}>
+                {c.peopleRiding}
               </Body>
-              <Body muted>
-                {quote.passengers > 1 ? `For ${quote.passengers} people. ` : ''}
-                {quote.time_band === 'night' ? 'Night rate. ' : quote.time_band === 'peak' ? 'Busy-time rate. ' : ''}
-                The price is fixed when you book. Pay the driver directly.
+              <Stepper
+                value={passengers}
+                min={1}
+                max={MAX_PASSENGERS}
+                onChange={setPassengers}
+                lessLabel={c.fewer}
+                moreLabel={c.more}
+              />
+            </View>
+
+            <View style={{ gap: 10 }}>
+              <Body bold>{c.payWith}</Body>
+              <View style={styles.pair} accessibilityRole="radiogroup">
+                <Choice label={c.cash} icon="cash" selected={!needsCard} onPress={() => setNeedsCard(false)} style={{ flex: 1 }} />
+                <Choice label={c.card} icon="card" selected={needsCard} onPress={() => setNeedsCard(true)} style={{ flex: 1 }} />
+              </View>
+              <Body muted size={14}>
+                {needsCard ? c.cardNote : c.cashNote(fare ?? '')}
               </Body>
             </View>
-            <Text style={[styles.fare, { color: t.text }]}>{formatRand(quote.fare_cents)}</Text>
+
+            <View>
+              {!name && <Field label={c.yourName} value={nameInput} onChangeText={setNameInput} autoComplete="given-name" />}
+              <Field
+                label={c.pickupNote}
+                placeholder={c.pickupNoteHint}
+                value={pickupNote}
+                onChangeText={setPickupNote}
+                maxLength={200}
+              />
+              <Field
+                label={c.dropoffNote}
+                placeholder={c.dropoffNoteHint}
+                value={dropoffNote}
+                onChangeText={setDropoffNote}
+                maxLength={200}
+              />
+            </View>
+            <ErrorText>{error}</ErrorText>
+          </ScrollView>
+          <View style={styles.footer}>
+            <Button
+              title={c.requestRide}
+              right={fare ? `${fare} · ${needsCard ? c.cardLower : c.cashLower}` : undefined}
+              onPress={book}
+              loading={busy}
+              disabled={!quote}
+            />
           </View>
-        ) : quoteError ? (
-          <ErrorText>{quoteError}</ErrorText>
-        ) : (
-          <Body muted>Working out the fare…</Body>
-        )}
-        {pickup && dropoff && (
-          <View style={styles.passengers}>
-            <Body style={{ flex: 1 }}>People riding</Body>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="One fewer person"
-              disabled={passengers <= 1}
-              onPress={() => setPassengers((n) => Math.max(1, n - 1))}
-              style={[styles.step, { borderColor: t.border, opacity: passengers <= 1 ? 0.4 : 1 }]}
-            >
-              <Text style={[styles.stepText, { color: t.text }]}>−</Text>
-            </Pressable>
-            <Text style={[styles.count, { color: t.text }]} accessibilityLiveRegion="polite">
-              {passengers}
+        </KeyboardAvoidingView>
+      </Screen>
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Where to?
+  // ---------------------------------------------------------------------------
+  const first = name?.split(' ')[0];
+  return (
+    <Screen>
+      <ScrollView contentContainerStyle={styles.home} keyboardShouldPersistTaps="handled">
+        <View style={styles.header}>
+          <Wordmark size={24} />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={c.settings}
+            onPress={() => setSettingsOpen(true)}
+            style={styles.profile}
+          >
+            {first ? (
+              <Text style={styles.profileText}>{first[0]?.toUpperCase()}</Text>
+            ) : (
+              <Icon name="user" size={22} />
+            )}
+          </Pressable>
+        </View>
+
+        <View>
+          {first && (
+            <Body muted size={18}>
+              {c.hi(first)}
+            </Body>
+          )}
+          <Display size={34}>{c.whereToday}</Display>
+        </View>
+
+        <View style={styles.ends}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${c.pickUp}: ${pickupText ?? c.whereAreYou}. ${c.change}`}
+            onPress={() => openSearch('pickup')}
+            style={[styles.end, styles.endTop, searching && setting === 'pickup' && styles.endActive]}
+          >
+            <Icon name="dot" size={22} />
+            <View style={{ flex: 1 }}>
+              <Label>{c.pickUp}</Label>
+              <Body bold size={17}>
+                {pickupText ?? c.whereAreYou}
+              </Body>
+            </View>
+            <Text style={styles.link}>{c.change}</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${c.whereTo} ${dropoffLabel ?? ''}`}
+            onPress={() => openSearch('dropoff')}
+            style={[styles.end, searching && setting === 'dropoff' && styles.endActive]}
+          >
+            <Icon name="square" size={22} strokeWidth={2.6} />
+            <Text style={[styles.whereTo, !dropoffLabel && { color: colors.stone }]} numberOfLines={2}>
+              {dropoffLabel ?? c.whereTo}
             </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="One more person"
-              disabled={passengers >= MAX_PASSENGERS}
-              onPress={() => setPassengers((n) => Math.min(MAX_PASSENGERS, n + 1))}
-              style={[styles.step, { borderColor: t.border, opacity: passengers >= MAX_PASSENGERS ? 0.4 : 1 }]}
-            >
-              <Text style={[styles.stepText, { color: t.text }]}>+</Text>
-            </Pressable>
+          </Pressable>
+        </View>
+
+        {locationError && (
+          <Notice tone="warn" icon="locate">
+            {locationError === 'denied' ? c.locationDenied : c.locationFailed}
+          </Notice>
+        )}
+
+        {searching ? (
+          <Card border="ink">
+            <PlaceSearch
+              key={setting}
+              label={setting === 'pickup' ? c.searchPickup : c.searchDropoff}
+              near={me ?? pickup}
+              recent={recent}
+              onPick={pickPlace}
+              options={[
+                ...(setting === 'pickup' && me ? [{ key: 'me', title: c.useMyLocation, icon: 'locate' as const, onPress: useMyLocation }] : []),
+                { key: 'map', title: c.chooseOnMap, icon: 'map' as const, onPress: chooseOnMap },
+              ]}
+            />
+          </Card>
+        ) : (
+          recent.length > 0 && (
+            <View style={{ gap: 8 }}>
+              <View style={styles.sectionHead}>
+                <Heading size={16}>{c.yourPlaces}</Heading>
+                <Body muted size={14}>
+                  {c.fixedFares}
+                </Body>
+              </View>
+              {recent.slice(0, 4).map((p) => (
+                <RowButton
+                  key={p.id}
+                  title={p.name}
+                  subtitle={p.detail}
+                  onPress={() => {
+                    setSetting('dropoff');
+                    setDropoff({ lat: p.lat, lng: p.lng });
+                    setDropoffLabel(p.name);
+                    rememberPlace(p).then(setRecent);
+                    if (pickup) setConfirming(true);
+                  }}
+                  left={
+                    <View style={styles.placeIcon}>
+                      <Icon name="clock" size={22} />
+                    </View>
+                  }
+                />
+              ))}
+            </View>
+          )
+        )}
+
+        {showMap && (
+          <View style={{ gap: 8 }}>
+            <Body muted size={14}>
+              {setting === 'pickup' ? c.tapMapPickup : c.tapMapDropoff}
+            </Body>
+            <TripMap markers={markers} onTap={onTap} fitKey={pickup && !dropoff ? 'pickup' : 'both'} style={styles.map} />
           </View>
         )}
-      </Card>
 
-      {quote && (
-        <Card>
-          {!name && <Field label="Your first name (for the driver)" value={nameInput} onChangeText={setNameInput} />}
-          <Field
-            label="Where exactly? (optional)"
-            placeholder="e.g. outside the Spar, blue gate"
-            value={pickupNote}
-            onChangeText={setPickupNote}
-            maxLength={200}
-          />
-          <Field
-            label="Drop-off note (optional)"
-            placeholder="e.g. Site C taxi rank"
-            value={dropoffNote}
-            onChangeText={setDropoffNote}
-            maxLength={200}
-          />
-          <View style={styles.switchRow}>
-            <View style={{ flex: 1 }}>
-              <Body>I'll pay by card</Body>
-              <Body muted>Only drivers with a card machine will be asked.</Body>
-            </View>
-            <Switch value={needsCard} onValueChange={setNeedsCard} trackColor={{ true: t.accent }} />
+        <Pressable accessibilityRole="button" onPress={toggleMap} style={styles.infoRow}>
+          <Icon name="map" size={22} color={colors.atlantic} strokeWidth={2.2} />
+          <Body size={15} style={{ flex: 1 }}>
+            {showMap ? c.dataSaverOff : c.dataSaverOn}
+          </Body>
+          <Text style={styles.link}>{showMap ? c.hideMap : c.showMap}</Text>
+        </Pressable>
+        <View style={styles.infoRow}>
+          <Icon name="cash" size={22} color={colors.atlantic} strokeWidth={2.2} />
+          <Body size={15} style={{ flex: 1 }}>
+            {c.payDriverDirect}
+          </Body>
+        </View>
+      </ScrollView>
+
+      <Settings open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+    </Screen>
+  );
+}
+
+/** Language and sign out, from the profile button. */
+function Settings({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const c = useCopy();
+  return (
+    <Modal transparent visible={open} animationType="fade" onRequestClose={onClose}>
+      <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel={c.close}>
+        <Pressable style={styles.sheet} onPress={() => {}}>
+          <Heading size={22}>{c.settings}</Heading>
+          <View style={styles.inline}>
+            <Body bold style={{ flex: 1 }}>
+              {c.language}
+            </Body>
+            <LangSwitch />
           </View>
-          <ErrorText>{error}</ErrorText>
-          <Button title={`Request ride · ${formatRand(quote.fare_cents)}`} onPress={book} loading={busy} />
-        </Card>
-      )}
-
-      <Button title="Sign out" variant="secondary" onPress={() => supabase.auth.signOut()} />
-    </ScrollView>
+          <Button title={c.signOut} icon="signOut" variant="outline" onPress={() => supabase.auth.signOut()} />
+          <Button title={c.close} variant="quiet" onPress={onClose} />
+        </Pressable>
+      </Pressable>
+    </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 16, paddingBottom: 48 },
-  ends: { borderWidth: 1, borderRadius: 12, marginBottom: 12 },
-  end: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 10 },
-  dot: { width: 12, height: 12, borderRadius: 6 },
-  map: { height: 340 },
-  quote: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  fare: { fontSize: 28, fontWeight: '800' },
-  passengers: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 12 },
-  step: { width: 40, height: 40, borderWidth: 1, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
-  stepText: { fontSize: 22, fontWeight: '700' },
-  count: { fontSize: 18, fontWeight: '700', minWidth: 20, textAlign: 'center' },
-  switchRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginVertical: 8 },
+  home: { padding: 20, paddingBottom: 40, gap: 16 },
+  page: { padding: 20, paddingTop: 4, paddingBottom: 24, gap: 18 },
+  footer: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 16 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  profile: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    borderWidth: 2,
+    borderColor: colors.ink,
+    backgroundColor: colors.chalk,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  profileText: { fontFamily: fonts.heading, fontSize: 18, color: colors.ink },
+  ends: { backgroundColor: colors.chalk, borderRadius: 20, borderWidth: 3, borderColor: colors.ink, overflow: 'hidden' },
+  end: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 14, minHeight: 60 },
+  endTop: { borderBottomWidth: 1, borderColor: colors.dune },
+  endActive: { backgroundColor: colors.highlight },
+  whereTo: { fontFamily: fonts.bold, fontSize: 20, color: colors.ink, flex: 1 },
+  link: { fontFamily: fonts.bold, fontSize: 15, color: colors.atlantic, textDecorationLine: 'underline' },
+  sectionHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 4 },
+  placeIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: colors.sand,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  map: { height: 320 },
+  infoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: colors.chalk,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    minHeight: 52,
+  },
+  fareRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12 },
+  working: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 20 },
+  inline: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  pair: { flexDirection: 'row', gap: 10 },
+  notHere: {
+    alignSelf: 'center',
+    width: 180,
+    height: 180,
+    borderRadius: 90,
+    borderWidth: 4,
+    borderStyle: 'dashed',
+    borderColor: colors.stone,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginVertical: 8,
+  },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: {
+    backgroundColor: colors.chalk,
+    borderWidth: 2,
+    borderColor: colors.dune,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  chipText: { fontFamily: fonts.bold, fontSize: 15, color: colors.ink },
+  backdrop: { flex: 1, backgroundColor: 'rgba(18,18,18,0.6)', justifyContent: 'flex-end' },
+  sheet: {
+    backgroundColor: colors.chalk,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 22,
+    paddingBottom: 32,
+    gap: 16,
+  },
 });

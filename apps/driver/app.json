@@ -1,17 +1,17 @@
 {
   "expo": {
-    "name": "Driver",
+    "name": "Hamba Driver",
     "slug": "driver",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "automatic",
+    "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#121212",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -29,6 +29,15 @@
     "plugins": [
       "expo-router",
       [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 220,
+          "resizeMode": "contain",
+          "backgroundColor": "#121212"
+        }
+      ],
+      [
         "expo-image-picker",
         {
           "cameraPermission": "Allow the app to use your camera to photograph your licence and permits.",
@@ -40,10 +49,22 @@
         {
           "locationWhenInUsePermission": "While you're online, your location lets us send you trip requests from riders nearby and show riders where you are."
         }
+      ],
+      [
+        "expo-font",
+        {
+          "fonts": [
+            "./assets/fonts/Archivo_800ExtraBold.ttf",
+            "./assets/fonts/Archivo_900Black.ttf",
+            "./assets/fonts/AtkinsonHyperlegible_400Regular.ttf",
+            "./assets/fonts/AtkinsonHyperlegible_700Bold.ttf"
+          ]
+        }
       ]
     ],
     "experiments": {
       "typedRoutes": false
-    }
+    },
+    "backgroundColor": "#FFFFFF"
   }
 }

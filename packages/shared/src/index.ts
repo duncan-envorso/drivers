@@ -5,3 +5,4 @@ export * from './trips';
 export * from './zones';
 export * from './pricing';
 export * from './places';
+export * from './i18n';

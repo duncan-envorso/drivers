@@ -1,11 +1,33 @@
-import { COMPLIANCE_MESSAGES, DOCUMENT_INFO, DRIVER_STATUS_TEXT, formatRand } from '@drivers/shared';
-import { Link, router } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
-import { Badge, Body, Button, Card, ErrorText, Title, useTheme, type Tone } from '@/components/ui';
+import { complianceMessage, documentText, driverStatusText, formatRand } from '@drivers/shared';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Icon, Wordmark } from '@/components/brand';
+import { LangSwitch } from '@/components/lang-switch';
+import { SosButton } from '@/components/sos';
+import {
+  Badge,
+  Big,
+  Body,
+  Button,
+  Card,
+  Display,
+  ErrorText,
+  Heading,
+  Label,
+  Notice,
+  Plate,
+  RowButton,
+  Screen,
+  colors,
+  fonts,
+  type Tone,
+} from '@/components/ui';
+import { useCopy, useErrorText } from '@/lib/copy';
 import { useDispatch } from '@/lib/dispatch';
-import { setOnline, useDriver } from '@/lib/driver';
+import { setOnline, todayStats, useDriver } from '@/lib/driver';
 import { stateLabel } from '@/lib/labels';
+import { useLang } from '@/lib/lang';
 import { supabase } from '@/lib/supabase';
 
 const STATUS_TONE: Record<string, Tone> = {
@@ -14,161 +36,259 @@ const STATUS_TONE: Record<string, Tone> = {
   incomplete: 'warn',
   expired: 'bad',
 };
-const STATUS_TEXT: Record<string, string> = {
-  approved: 'Approved',
-  pending_review: 'Being checked',
-  incomplete: 'Documents needed',
-  expired: 'Document expired',
-};
 
 export default function Home() {
-  const t = useTheme();
+  const c = useCopy();
+  const { lang } = useLang();
+  const errorText = useErrorText();
   const { data, error, loading, reload, setData } = useDriver();
   const [toggling, setToggling] = useState(false);
   const [toggleError, setToggleError] = useState<string | null>(null);
+  const [stats, setStats] = useState<{ rides: number; earnedCents: number } | null>(null);
   const dispatch = useDispatch();
   const isOnline = data?.driver.is_online ?? false;
   const { setOnline: setDispatchOnline } = dispatch;
+  const driverId = data?.driver.user_id ?? null;
 
   // Location sharing and offers run while the driver is online.
   useEffect(() => setDispatchOnline(isOnline), [isOnline, setDispatchOnline]);
 
+  useFocusEffect(
+    useCallback(() => {
+      if (driverId) todayStats(driverId).then(setStats).catch(() => {});
+    }, [driverId]),
+  );
+
   if (!data) {
     return (
-      <ScrollView
-        contentContainerStyle={styles.container}
-        refreshControl={<RefreshControl refreshing={loading} onRefresh={reload} />}
-      >
-        {error ? (
-          <>
-            <ErrorText>{error}</ErrorText>
-            <Button title="Try again" onPress={reload} />
-          </>
-        ) : null}
-      </ScrollView>
+      <Screen bg={colors.chalk}>
+        <View style={styles.center}>
+          {error ? (
+            <>
+              <ErrorText>{c.couldNotLoad}</ErrorText>
+              <Button title={c.tryAgain} onPress={reload} />
+            </>
+          ) : (
+            <ActivityIndicator color={colors.ink} size="large" />
+          )}
+        </View>
+      </Screen>
     );
   }
 
   const { driver, documents, vehicle, fullName } = data;
   const canGoOnline = driver.compliance_status === 'approved';
   const done = documents.filter((d) => ['approved', 'expiring'].includes(d.state.kind)).length;
+  const first = fullName?.split(' ')[0] ?? null;
+  const morning = new Date().getHours() < 12;
+  const statusText: Record<string, string> = {
+    approved: c.statusApproved,
+    pending_review: c.statusPending,
+    incomplete: c.statusIncomplete,
+    expired: c.statusExpired,
+  };
+  const locationText =
+    dispatch.locationError === 'denied'
+      ? c.locationDenied
+      : dispatch.locationError === 'gps'
+        ? c.locationGps
+        : dispatch.locationError
+          ? c.locationFailed
+          : null;
 
-  async function toggle(next: boolean) {
+  async function toggle() {
     setToggling(true);
     setToggleError(null);
     try {
-      const updated = await setOnline(next);
+      const updated = await setOnline(!driver.is_online);
       setData((d) => (d ? { ...d, driver: updated } : d));
     } catch (e) {
-      setToggleError(e instanceof Error ? e.message : 'Could not change your status.');
+      setToggleError(errorText(e));
       reload();
     } finally {
       setToggling(false);
     }
   }
 
-  return (
-    <ScrollView
-      contentContainerStyle={styles.container}
-      refreshControl={<RefreshControl refreshing={loading} onRefresh={reload} />}
-    >
-      <Title>{fullName ? `Hi ${fullName.split(' ')[0]}` : 'Welcome'}</Title>
+  const trip = dispatch.current?.trip ?? null;
+  const blocked = !canGoOnline && !driver.is_online;
 
-      <Card>
-        <View style={styles.row}>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.onlineLabel, { color: t.text }]}>{driver.is_online ? 'Online' : 'Offline'}</Text>
-            <Badge tone={STATUS_TONE[driver.compliance_status]}>{STATUS_TEXT[driver.compliance_status]}</Badge>
-          </View>
-          <Switch
-            accessibilityLabel="Go online"
-            value={driver.is_online}
-            onValueChange={toggle}
-            disabled={toggling || (!canGoOnline && !driver.is_online)}
-            trackColor={{ true: t.accent }}
-          />
+  return (
+    <Screen bg={colors.chalk}>
+      <View style={styles.header}>
+        <Wordmark size={24} tag={c.driverTag} />
+        <SosButton />
+      </View>
+      <ScrollView
+        contentContainerStyle={styles.page}
+        refreshControl={<RefreshControl refreshing={loading} onRefresh={reload} colors={[colors.ink]} />}
+      >
+        <View style={styles.statusRow}>
+          <View style={[styles.statusDot, { backgroundColor: isOnline ? colors.ok : colors.stone }]} />
+          <Body bold size={17}>
+            {isOnline ? c.online : c.offline}
+          </Body>
         </View>
-        <Body muted style={{ marginTop: 8 }}>
-          {COMPLIANCE_MESSAGES[driver.compliance_status]}
-        </Body>
-        <ErrorText>{toggleError}</ErrorText>
-        <ErrorText>{driver.is_online ? dispatch.locationError : null}</ErrorText>
-        {driver.is_online && !dispatch.current?.trip && !dispatch.locationError && (
-          <Body muted style={{ marginTop: 4 }}>
-            Waiting for trip requests. Keep the app open; requests pop up here.
+        <Display size={30}>{morning ? c.greeting(first) : c.greetingAfternoon(first)}</Display>
+
+        <View style={styles.bigWrap}>
+          <Pressable
+            accessibilityRole="switch"
+            accessibilityState={{ checked: isOnline, disabled: blocked || toggling, busy: toggling }}
+            accessibilityLabel={isOnline ? c.goOfflineSub : c.goOnlineSub}
+            disabled={blocked || toggling}
+            onPress={toggle}
+            style={({ pressed }) => [
+              styles.big,
+              isOnline ? styles.bigOnline : styles.bigOffline,
+              blocked && styles.bigBlocked,
+              pressed && { transform: [{ translateY: 4 }], borderBottomWidth: 6 },
+            ]}
+          >
+            {toggling ? (
+              <ActivityIndicator size="large" color={isOnline ? colors.yellow : colors.ink} />
+            ) : (
+              <>
+                <Icon name="power" size={44} strokeWidth={2.8} color={isOnline ? colors.yellow : colors.ink} />
+                <Text style={[styles.bigText, { color: isOnline ? colors.yellow : colors.ink }]}>
+                  {isOnline ? c.goOffline : c.goOnline}
+                </Text>
+                <Text style={[styles.bigSub, { color: isOnline ? colors.chalk : colors.ink }]}>
+                  {isOnline ? c.goOfflineSub : c.goOnlineSub}
+                </Text>
+              </>
+            )}
+          </Pressable>
+        </View>
+
+        {blocked ? (
+          <Notice tone={STATUS_TONE[driver.compliance_status] ?? 'warn'}>{complianceMessage(driver.compliance_status, lang)}</Notice>
+        ) : (
+          <Body center color={colors.ink2}>
+            {isOnline ? c.onlineWaiting : c.ridersPayYou}
           </Body>
         )}
-      </Card>
+        <ErrorText>{toggleError}</ErrorText>
+        <ErrorText>{isOnline ? locationText : null}</ErrorText>
 
-      {dispatch.current?.trip && (
-        <Pressable accessibilityRole="button" onPress={() => router.push('/trip')}>
-          <Card style={styles.docRow}>
-            <View style={{ flex: 1, gap: 4 }}>
-              <Text style={[styles.docTitle, { color: t.text }]}>
-                {DRIVER_STATUS_TEXT[dispatch.current.trip.status]}
-              </Text>
-              <Body muted>
-                {dispatch.current.trip.from_zone} → {dispatch.current.trip.to_zone} ·{' '}
-                {formatRand(dispatch.current.trip.fare_cents)}
-              </Body>
-            </View>
-            <Text style={{ color: t.muted, fontSize: 22 }}>›</Text>
+        {trip && (
+          <RowButton
+            title={driverStatusText(trip.status, lang)}
+            subtitle={`${trip.from_zone} → ${trip.to_zone} · ${formatRand(trip.fare_cents)}`}
+            onPress={() => router.push('/trip')}
+            left={<Icon name="car" size={26} />}
+            style={{ borderColor: colors.ink }}
+          />
+        )}
+
+        <View style={styles.stats}>
+          <Card tint={colors.sand} style={{ flex: 1 }}>
+            <Label>{c.ridesToday}</Label>
+            <Big size={30}>{stats ? String(stats.rides) : '–'}</Big>
           </Card>
-        </Pressable>
-      )}
+          <Card tint={colors.sand} style={{ flex: 1 }}>
+            <Label>{c.earnedToday}</Label>
+            <Big size={30}>{stats ? formatRand(stats.earnedCents) : '–'}</Big>
+          </Card>
+        </View>
 
-      {(!fullName || !vehicle) && (
-        <Card>
-          <Body>Add your name and vehicle so we can match your documents.</Body>
-          <Button title="Add your details" onPress={() => router.push('/profile')} />
-        </Card>
-      )}
+        {vehicle && fullName ? (
+          <Card border="soft" style={{ gap: 8 }}>
+            <View style={styles.between}>
+              <Body bold size={17} style={{ flexShrink: 1 }}>
+                {[vehicle.colour, vehicle.make, vehicle.model].filter(Boolean).join(' ')}
+              </Body>
+              <Plate size={18}>{vehicle.registration}</Plate>
+            </View>
+            <Badge tone={STATUS_TONE[driver.compliance_status] ?? 'neutral'}>{statusText[driver.compliance_status]}</Badge>
+          </Card>
+        ) : (
+          <Card tint={colors.highlight} style={{ gap: 12 }}>
+            <Body>{c.addDetails}</Body>
+            <Button title={c.addDetailsButton} variant="dark" size="medium" onPress={() => router.push('/profile')} />
+          </Card>
+        )}
 
-      <View style={styles.sectionHeader}>
-        <Text style={[styles.section, { color: t.text }]}>Documents</Text>
-        <Text style={{ color: t.muted }}>
-          {done} of {documents.length} approved
-        </Text>
-      </View>
-
-      {documents.map(({ type, state }) => {
-        const label = stateLabel(state);
-        return (
-          <Link key={type} href={{ pathname: '/document/[type]', params: { type } }} asChild>
-            <Pressable accessibilityRole="button">
-              <Card style={styles.docRow}>
-                <View style={{ flex: 1, gap: 4 }}>
-                  <Text style={[styles.docTitle, { color: t.text }]}>{DOCUMENT_INFO[type].label}</Text>
-                  <Badge tone={label.tone}>{label.text}</Badge>
-                  {state.kind === 'rejected' && <Body muted>{state.reason}</Body>}
-                </View>
-                <Text style={{ color: t.muted, fontSize: 22 }}>›</Text>
-              </Card>
+        <View style={styles.between}>
+          <Heading size={18}>{c.documents}</Heading>
+          <Body muted size={14}>
+            {c.approvedCount(done, documents.length)}
+          </Body>
+        </View>
+        {documents.map(({ type, state }) => {
+          const label = stateLabel(state, c);
+          return (
+            <Pressable
+              key={type}
+              accessibilityRole="button"
+              accessibilityLabel={`${documentText(type, lang).label}, ${label.text}`}
+              onPress={() => router.push({ pathname: '/document/[type]', params: { type } })}
+              style={({ pressed }) => [styles.doc, pressed && { opacity: 0.8 }]}
+            >
+              <View style={{ flex: 1, gap: 6 }}>
+                <Body bold>{documentText(type, lang).label}</Body>
+                <Badge tone={label.tone}>{label.text}</Badge>
+                {state.kind === 'rejected' && <Body muted size={14}>{state.reason}</Body>}
+              </View>
+              <Icon name="chevron" size={22} color={colors.stone} />
             </Pressable>
-          </Link>
-        );
-      })}
+          );
+        })}
 
-      {vehicle && fullName && (
-        <Button title="Edit your details" variant="secondary" onPress={() => router.push('/profile')} />
-      )}
-      <Button title="Sign out" variant="secondary" onPress={() => supabase.auth.signOut()} />
-    </ScrollView>
+        <View style={styles.between}>
+          <Body bold>{c.language}</Body>
+          <LangSwitch />
+        </View>
+        {vehicle && fullName && (
+          <Button title={c.editDetails} icon="user" variant="outline" size="medium" onPress={() => router.push('/profile')} />
+        )}
+        <Button title={c.signOut} icon="signOut" variant="quiet" onPress={() => supabase.auth.signOut()} />
+      </ScrollView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 16, paddingBottom: 48 },
-  row: { flexDirection: 'row', alignItems: 'center' },
-  onlineLabel: { fontSize: 20, fontWeight: '700', marginBottom: 4 },
-  sectionHeader: {
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 20, gap: 12 },
+  header: {
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    alignItems: 'baseline',
-    marginTop: 8,
-    marginBottom: 8,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderBottomWidth: 2,
+    borderColor: colors.ink,
   },
-  section: { fontSize: 18, fontWeight: '700' },
-  docRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  docTitle: { fontSize: 16, fontWeight: '600' },
+  page: { padding: 20, paddingBottom: 40, gap: 14 },
+  statusRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  statusDot: { width: 12, height: 12, borderRadius: 6 },
+  bigWrap: { alignItems: 'center', paddingVertical: 14 },
+  big: {
+    width: 236,
+    height: 236,
+    borderRadius: 118,
+    borderWidth: 6,
+    borderBottomWidth: 14,
+    borderColor: colors.ink,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  bigOffline: { backgroundColor: colors.yellow },
+  bigOnline: { backgroundColor: colors.ink },
+  bigBlocked: { backgroundColor: colors.dune, opacity: 0.7 },
+  bigText: { fontFamily: fonts.display, fontSize: 30, lineHeight: 32, textAlign: 'center' },
+  bigSub: { fontFamily: fonts.bold, fontSize: 15 },
+  stats: { flexDirection: 'row', gap: 10 },
+  between: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' },
+  doc: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: colors.chalk,
+    borderWidth: 2,
+    borderColor: colors.dune,
+    borderRadius: 16,
+    padding: 14,
+  },
 });

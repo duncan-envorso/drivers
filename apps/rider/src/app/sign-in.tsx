@@ -1,16 +1,25 @@
+import { LANGS, LANG_NAMES, normalisePhone } from '@drivers/shared';
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { normalisePhone } from '@drivers/shared';
-import { Body, Button, Card, ErrorText, Field, Title, useTheme } from '@/components/ui';
+import { ActivityIndicator, KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Icon, Mark } from '@/components/brand';
+import { LangSwitch } from '@/components/lang-switch';
+import { Big, Body, Button, Choice, Display, ErrorText, Field, Heading, Hero, Notice, Screen, TopBar, colors } from '@/components/ui';
 import { ApiError, completeWhatsAppSignIn, startWhatsAppSignIn, type StartResult } from '@/lib/api';
+import { useCopy } from '@/lib/copy';
+import { useLang } from '@/lib/lang';
 import { supabase } from '@/lib/supabase';
 
 const POLL_MS = 3000;
+// The word riders send before the code; drivers send DRIVE.
+const PREFIX = 'RIDE';
+
+type Step = 'welcome' | 'phone' | 'waiting';
 
 export default function SignIn() {
-  const t = useTheme();
+  const c = useCopy();
+  const { lang, setLang, chosen } = useLang();
+  const [step, setStep] = useState<Step>(chosen ? 'phone' : 'welcome');
   const [phone, setPhone] = useState('');
   const [pending, setPending] = useState<StartResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -26,17 +35,18 @@ export default function SignIn() {
   async function start() {
     setError(null);
     if (!normalisePhone(phone)) {
-      setError('Enter your cellphone number, for example 082 123 4567.');
+      setError(c.phoneInvalid);
       return;
     }
     setBusy(true);
     try {
       const result = await startWhatsAppSignIn(phone);
       setPending(result);
+      setStep('waiting');
       await openWhatsApp(result);
       poll(result);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Something went wrong. Try again.');
+      setError(e instanceof ApiError ? e.message : c.somethingWrong);
     } finally {
       setBusy(false);
     }
@@ -46,7 +56,7 @@ export default function SignIn() {
     try {
       await Linking.openURL(result.whatsappUrl);
     } catch {
-      setError('Could not open WhatsApp. Is it installed on this phone?');
+      setError(c.noWhatsApp);
     }
   }
 
@@ -65,24 +75,80 @@ export default function SignIn() {
         if (e instanceof ApiError && e.code === 'offline') return; // keep trying
         stopPolling();
         setPending(null);
-        setError(e instanceof Error ? e.message : 'Something went wrong. Try again.');
+        setStep('phone');
+        setError(e instanceof ApiError ? e.message : c.somethingWrong);
       }
     }, POLL_MS);
   }
 
-  return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: t.bg }}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
-        <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-          <Title>Get a ride</Title>
-          <Body muted style={{ marginBottom: 16 }}>
-            We confirm your number with WhatsApp, so you don&apos;t pay for an SMS.
-          </Body>
+  if (step === 'welcome') {
+    return (
+      <Screen bg={colors.chalk} edges={['bottom']}>
+        <ScrollView contentContainerStyle={{ flexGrow: 1 }}>
+          <Hero bg={colors.yellow} style={styles.hero}>
+            <Mark size={72} bg={colors.ink} fg={colors.yellow} />
+            <Display size={64} style={styles.wordmark}>
+              hamba
+            </Display>
+            <Heading size={20}>{c.tagline}</Heading>
+          </Hero>
+          <View style={styles.pad}>
+            <Body bold size={17}>
+              {c.chooseLanguage}
+            </Body>
+            <View accessibilityRole="radiogroup" style={{ gap: 10 }}>
+              {LANGS.map((l) => (
+                <Choice
+                  key={l}
+                  label={LANG_NAMES[l]}
+                  selected={lang === l}
+                  onPress={() => setLang(l)}
+                  style={styles.langChoice}
+                />
+              ))}
+            </View>
+          </View>
+          <View style={styles.bottom}>
+            <Button
+              title={c.continue}
+              variant="dark"
+              onPress={() => {
+                setLang(lang);
+                setStep('phone');
+              }}
+            />
+          </View>
+        </ScrollView>
+      </Screen>
+    );
+  }
 
-          {!pending ? (
-            <Card>
+  return (
+    <Screen bg={colors.chalk}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+        <TopBar
+          onBack={
+            step === 'waiting'
+              ? () => {
+                  stopPolling();
+                  setPending(null);
+                  setStep('phone');
+                }
+              : () => setStep('welcome')
+          }
+          backLabel={c.back}
+          right={<LangSwitch />}
+        />
+        <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+          {step === 'phone' || !pending ? (
+            <>
+              <View style={styles.iconBox}>
+                <Icon name="whatsapp" size={34} color={colors.ok} />
+              </View>
+              <Display size={34}>{c.phoneTitle}</Display>
+              <Body size={18}>{c.phoneBody}</Body>
               <Field
-                label="Your WhatsApp number"
+                label={c.phoneLabel}
                 value={phone}
                 onChangeText={setPhone}
                 keyboardType="phone-pad"
@@ -91,42 +157,83 @@ export default function SignIn() {
                 placeholder="082 123 4567"
                 returnKeyType="go"
                 onSubmitEditing={start}
+                style={{ marginTop: 8 }}
               />
               <ErrorText>{error}</ErrorText>
-              <Button title="Continue with WhatsApp" onPress={start} loading={busy} />
-            </Card>
-          ) : (
-            <Card>
-              <Body>WhatsApp should have opened with this message ready:</Body>
-              <View style={[styles.code, { backgroundColor: t.bg, borderColor: t.border }]}>
-                <Text style={[styles.codeText, { color: t.text }]} selectable>
-                  RIDE {pending.code}
-                </Text>
-              </View>
-              <Body muted>
-                Tap send in WhatsApp from {pending.phone}, then come back here. We&apos;ll sign you in
-                automatically.
+              <View style={{ flex: 1 }} />
+              <Button title={c.continueWhatsApp} icon="whatsapp" onPress={start} loading={busy} />
+              <Body muted size={14} center>
+                {c.legal}
               </Body>
+            </>
+          ) : (
+            <>
+              <View style={styles.iconBox}>
+                <Icon name="whatsapp" size={34} color={colors.ok} />
+              </View>
+              <Display size={34}>{c.sendTitle}</Display>
+              <Body size={18}>{c.sendBody(pending.phone)}</Body>
+              <View style={styles.code} accessible accessibilityLabel={`${PREFIX} ${pending.code.split('').join(' ')}`}>
+                <Big size={40} style={{ letterSpacing: 2 }}>
+                  {PREFIX} {pending.code}
+                </Big>
+              </View>
+              <View style={styles.waiting}>
+                <ActivityIndicator color={colors.ok} />
+                <View style={{ flex: 1 }}>
+                  <Body bold color={colors.ok}>
+                    {c.waiting}
+                  </Body>
+                  <Body muted size={14}>
+                    {c.waitingHint}
+                  </Body>
+                </View>
+              </View>
+              <Notice tone="neutral" icon="shield">
+                {c.neverPhone}
+              </Notice>
               <ErrorText>{error}</ErrorText>
-              <Button title="Open WhatsApp again" onPress={() => openWhatsApp(pending)} />
+              <View style={{ flex: 1 }} />
+              <Button title={c.openWhatsAppAgain} icon="whatsapp" onPress={() => openWhatsApp(pending)} />
               <Button
-                title="Use a different number"
-                variant="secondary"
+                title={c.differentNumber}
+                variant="quiet"
                 onPress={() => {
                   stopPolling();
                   setPending(null);
+                  setStep('phone');
                 }}
               />
-            </Card>
+            </>
           )}
         </ScrollView>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 16, paddingTop: 48 },
-  code: { borderWidth: 1, borderRadius: 10, padding: 16, marginVertical: 12, alignItems: 'center' },
-  codeText: { fontSize: 26, fontWeight: '700', letterSpacing: 2, fontVariant: ['tabular-nums'] },
+  hero: { paddingHorizontal: 28, paddingBottom: 32, gap: 16 },
+  wordmark: { letterSpacing: -2.5, lineHeight: 60 },
+  pad: { padding: 24, gap: 12 },
+  langChoice: { justifyContent: 'space-between', paddingHorizontal: 18 },
+  bottom: { marginTop: 'auto', padding: 24 },
+  body: { flexGrow: 1, paddingHorizontal: 24, paddingBottom: 24, gap: 14 },
+  iconBox: {
+    width: 64,
+    height: 64,
+    borderRadius: 18,
+    backgroundColor: colors.highlight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  code: {
+    borderWidth: 3,
+    borderColor: colors.ink,
+    backgroundColor: colors.highlight,
+    borderRadius: 16,
+    paddingVertical: 16,
+    alignItems: 'center',
+  },
+  waiting: { flexDirection: 'row', alignItems: 'center', gap: 12 },
 });

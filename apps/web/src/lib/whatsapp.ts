@@ -58,3 +58,16 @@ export async function sendText(
     console.error('WhatsApp reply failed', res.status, await res.text().catch(() => ''));
   }
 }
+
+/**
+ * The reply once a sign-in code checks out: the Hamba welcome in English and
+ * Afrikaans (we don't know the person's language yet), with the safety line
+ * from the brand guide. isiXhosa copy needs a first-language writer, so only
+ * the greeting the brand guide gives is used.
+ */
+export const SIGNED_IN_REPLY = [
+  'You’re in. Welcome to Hamba. Go back to the app to carry on.',
+  'Jy’s in. Welkom by Hamba! Gaan terug na die app. · Wamkelekile!',
+  '',
+  'Hamba will never phone you to ask for a code. If someone does, it isn’t us.',
+].join('\n');
