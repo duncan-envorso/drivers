@@ -20,7 +20,6 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -28,6 +27,7 @@ import {
   TextInput,
   View,
   useWindowDimensions,
+  type LayoutChangeEvent,
   type StyleProp,
   type TextInputProps,
   type TextStyle,
@@ -237,9 +237,11 @@ export function Card({
   style,
   border = 'none',
   tint,
+  onLayout,
 }: {
   children: ReactNode;
   style?: StyleProp<ViewStyle>;
+  onLayout?: (e: LayoutChangeEvent) => void;
   /** 'strong' is the 3 px ink outline used for the thing to look at first. */
   border?: 'none' | 'soft' | 'ink' | 'strong';
   tint?: string;
@@ -254,7 +256,12 @@ export function Card({
           : null;
   const { narrow } = useLayout();
   return (
-    <View style={[styles.card, narrow && styles.cardNarrow, { backgroundColor: tint ?? colors.chalk }, b, style]}>{children}</View>
+    <View
+      onLayout={onLayout}
+      style={[styles.card, narrow && styles.cardNarrow, { backgroundColor: tint ?? colors.chalk }, b, style]}
+    >
+      {children}
+    </View>
   );
 }
 
@@ -783,7 +790,7 @@ export function Sheet({
   const insets = useSafeAreaInsets();
   return (
     <Modal transparent visible={open} animationType="fade" onRequestClose={onClose} statusBarTranslucent>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <View style={styles.backdrop}>
           <Pressable
             style={StyleSheet.absoluteFill}
