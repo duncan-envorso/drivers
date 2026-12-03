@@ -13,7 +13,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Alert, Animated, Linking, Modal, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, Linking, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { Icon } from '@/components/brand';
 import { TripMap } from '@/components/trip-map';
 import {
@@ -31,9 +31,12 @@ import {
   Plate,
   Hero,
   Screen,
+  Sheet,
   TileButton,
   colors,
   fonts,
+  maxScale,
+  useLayout,
 } from '@/components/ui';
 import { useCopy, useErrorText, type Copy } from '@/lib/copy';
 import { useLang } from '@/lib/lang';
@@ -43,6 +46,9 @@ const MAP_KEY = 'show-map';
 
 export default function TripScreen() {
   const c = useCopy();
+  const L = useLayout();
+  const pad = { paddingHorizontal: L.gutter };
+  const mapStyle = { height: Math.max(200, Math.min(280, L.height * 0.38)) };
   const { lang } = useLang();
   const errorText = useErrorText();
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -145,7 +151,7 @@ export default function TripScreen() {
   if (trip.status === 'searching' && share?.status === 'gathering') {
     return (
       <Screen bg={colors.yellow}>
-        <ScrollView contentContainerStyle={styles.page}>
+        <ScrollView contentContainerStyle={[styles.page, pad]}>
           <Body bold>
             {trip.from_zone} → {trip.to_zone} · {fare} {trip.needs_card ? c.cardLower : c.cashLower}
           </Body>
@@ -165,7 +171,7 @@ export default function TripScreen() {
             <Body color={colors.ink2}>{c.goingSoloAfter(formatRand(share.solo_fare_cents ?? trip.fare_cents))}</Body>
           )}
           {sharedCard}
-          <Card style={styles.between}>
+          <Card style={[styles.between, { flexWrap: 'wrap' }]}>
             <View>
               <Label>{c.yourCode}</Label>
               <Big size={44}>{share.code}</Big>
@@ -180,7 +186,7 @@ export default function TripScreen() {
           </Card>
           <ErrorText>{actionError}</ErrorText>
         </ScrollView>
-        <View style={styles.footer}>
+        <View style={[styles.footer, pad]}>
           {share.is_lead && <Button title={c.findDriverNow} variant="dark" onPress={findDriverNow} loading={busy} />}
           <Button title={c.leaveRide} variant="quiet" onPress={confirmCancel} disabled={busy} />
         </View>
@@ -192,12 +198,12 @@ export default function TripScreen() {
   if (trip.status === 'searching') {
     return (
       <Screen bg={colors.yellow}>
-        <ScrollView contentContainerStyle={styles.page}>
+        <ScrollView contentContainerStyle={[styles.page, pad]}>
           <Body bold>
             {trip.from_zone} → {trip.to_zone} · {fare} {trip.needs_card ? c.cardLower : c.cashLower}
           </Body>
-          <Searching />
-          <Display size={34} center>
+          <Searching size={L.short ? L.shrink(200) : L.shrink(260)} />
+          <Display size={L.short ? 30 : 34} center>
             {c.finding}
           </Display>
           <Body size={18} center>
@@ -210,7 +216,7 @@ export default function TripScreen() {
           {sharedCard}
           <ErrorText>{actionError}</ErrorText>
         </ScrollView>
-        <View style={styles.footer}>
+        <View style={[styles.footer, pad]}>
           <Button title={c.cancelNoCharge} variant="outline" onPress={confirmCancel} loading={busy} />
         </View>
       </Screen>
@@ -223,15 +229,17 @@ export default function TripScreen() {
     const eta = !here && driverPosition ? etaMinutes(driverPosition, trip.pickup) : null;
     return (
       <Screen bg={colors.sand} edges={['bottom']}>
-        <Hero bg={colors.ink} style={styles.darkHead}>
+        <Hero bg={colors.ink} style={[styles.darkHead, pad]}>
           <View style={styles.headRow}>
             <View style={styles.found}>
               <View style={[styles.dotLive, here && { backgroundColor: '#3DDC84' }]} />
-              <Text style={[styles.foundText, here && { color: '#3DDC84' }]}>{here ? c.driverHere : c.driverFound}</Text>
+              <Text style={[styles.foundText, here && { color: '#3DDC84' }]} maxFontSizeMultiplier={maxScale.label}>
+                {here ? c.driverHere : c.driverFound}
+              </Text>
             </View>
             <SosButton label={c.help2} onPress={() => setSos(true)} />
           </View>
-          <Display size={34} color={colors.chalk}>
+          <Display size={L.short ? 30 : 34} color={colors.chalk}>
             {here ? c.isOutside(driverName) : c.onTheWay(driverName)}
           </Display>
           {here ? (
@@ -242,7 +250,7 @@ export default function TripScreen() {
             <View style={styles.etaRow}>
               {eta ? (
                 <>
-                  <Big size={56} color={colors.yellow}>
+                  <Big size={L.short ? 44 : 56} color={colors.yellow} style={{ flexShrink: 1 }}>
                     {c.minutes(eta)}
                   </Big>
                   <Body color={colors.chalk}>{c.toPickup}</Body>
@@ -255,10 +263,10 @@ export default function TripScreen() {
             </View>
           )}
         </Hero>
-        <ScrollView contentContainerStyle={styles.cardsPage}>
+        <ScrollView contentContainerStyle={[styles.cardsPage, L.narrow && { padding: 12 }]}>
           <Card style={{ gap: 14 }}>
             <View style={styles.inline}>
-              <Avatar name={driverName} size={64} />
+              <Avatar name={driverName} size={L.narrow ? 52 : 64} />
               <View style={{ flex: 1 }}>
                 <Heading size={22}>{driverName}</Heading>
               </View>
@@ -281,10 +289,10 @@ export default function TripScreen() {
             </Body>
           </Notice>
           {weak && <Badge tone="warn">{c.weakConnection}</Badge>}
-          {showMap && <TripMap markers={markers} fitKey={`${trip.status}:${markers.driver ? 'driver' : 'none'}`} style={styles.map} />}
+          {showMap && <TripMap markers={markers} fitKey={`${trip.status}:${markers.driver ? 'driver' : 'none'}`} style={mapStyle} />}
           <ErrorText>{actionError}</ErrorText>
         </ScrollView>
-        <View style={styles.footer}>
+        <View style={[styles.footer, pad]}>
           <Button title={c.cancelRide} variant="quiet" onPress={confirmCancel} loading={busy} />
         </View>
         {sosSheet}
@@ -301,7 +309,7 @@ export default function TripScreen() {
     const arriveAt = minsLeft ? clock(Date.now() + minsLeft * 60_000) : null;
     return (
       <Screen bg={colors.chalk}>
-        <ScrollView contentContainerStyle={styles.page}>
+        <ScrollView contentContainerStyle={[styles.page, pad]}>
           <View style={styles.headRow}>
             <Body bold muted size={15} style={{ flex: 1 }}>
               {c.onYourWayWith(driverName, vehicle?.registration ?? '')}
@@ -343,11 +351,11 @@ export default function TripScreen() {
           {sharedCard}
           {weak && <Badge tone="warn">{c.weakConnection}</Badge>}
           {showMap ? (
-            <TripMap markers={markers} fitKey={`${trip.status}:${markers.driver ? 'driver' : 'none'}`} style={styles.map} />
+            <TripMap markers={markers} fitKey={`${trip.status}:${markers.driver ? 'driver' : 'none'}`} style={mapStyle} />
           ) : null}
           <Button title={showMap ? c.hideMap : c.showMap} icon="map" variant="quiet" onPress={toggleMap} />
         </ScrollView>
-        <View style={styles.footer}>
+        <View style={[styles.footer, pad]}>
           <Button title={c.needHelp} icon="shield" variant="danger" onPress={() => setSos(true)} />
         </View>
         {sosSheet}
@@ -360,13 +368,13 @@ export default function TripScreen() {
     const paid = trip.paid_by === 'card' ? c.card : trip.paid_by === 'cash' ? c.cash : null;
     return (
       <Screen bg={colors.chalk} edges={['bottom']}>
-        <Hero bg={colors.yellow} style={styles.yellowHead}>
+        <Hero bg={colors.yellow} style={[styles.yellowHead, pad]}>
           <Display size={38}>{c.youreThere}</Display>
           <Heading size={20}>{c.goWell}</Heading>
         </Hero>
-        <ScrollView contentContainerStyle={styles.page}>
+        <ScrollView contentContainerStyle={[styles.page, pad]}>
           <Card border="strong" style={styles.between}>
-            <View>
+            <View style={{ flexShrink: 1 }}>
               <Label>{c.payDirectly(driverName)}</Label>
               <Big size={52}>{fare}</Big>
               <Body bold size={15}>
@@ -381,7 +389,7 @@ export default function TripScreen() {
             </Notice>
           ) : null}
         </ScrollView>
-        <View style={styles.footer}>
+        <View style={[styles.footer, pad]}>
           <Button title={c.done} variant="dark" onPress={() => router.replace('/home')} />
         </View>
       </Screen>
@@ -391,8 +399,8 @@ export default function TripScreen() {
   // cancelled or no_drivers
   return (
     <Screen>
-      <ScrollView contentContainerStyle={styles.page}>
-        <View style={styles.notHere}>
+      <ScrollView contentContainerStyle={[styles.page, pad]}>
+        <View style={[styles.notHere, { width: L.shrink(160), height: L.shrink(160), borderRadius: L.shrink(160) / 2 }]}>
           <Icon name={trip.status === 'no_drivers' ? 'car' : 'cross'} size={56} color={colors.stone} strokeWidth={2} />
         </View>
         <Display size={32}>{trip.status === 'no_drivers' ? riderStatusText(trip.status, lang) : c.cancelledTitle}</Display>
@@ -404,7 +412,7 @@ export default function TripScreen() {
               : c.driverCancelled}
         </Body>
       </ScrollView>
-      <View style={styles.footer}>
+      <View style={[styles.footer, pad]}>
         <Button title={c.bookAgain} onPress={() => router.replace('/home')} />
       </View>
     </Screen>
@@ -455,7 +463,7 @@ function clock(ms: number) {
 }
 
 /** Rings round a car, fading in and out: the only motion in the app. */
-function Searching() {
+function Searching({ size }: { size: number }) {
   const pulse = useRef(new Animated.Value(0.35)).current;
   useEffect(() => {
     const loop = Animated.loop(
@@ -468,20 +476,24 @@ function Searching() {
     return () => loop.stop();
   }, [pulse]);
   return (
-    <View style={styles.rings} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-      <Animated.View style={[styles.ringOuter, { opacity: pulse }]} />
-      <View style={styles.ringMid} />
-      <View style={styles.ringCore}>
-        <Icon name="car" size={52} color={colors.yellow} />
+    <View style={[styles.rings, { height: size }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <Animated.View style={[styles.ringOuter, circle(size), { opacity: pulse }]} />
+      <View style={[styles.ringMid, circle(size * 0.73)]} />
+      <View style={[styles.ringCore, circle(size * 0.46)]}>
+        <Icon name="car" size={Math.round(size * 0.2)} color={colors.yellow} />
       </View>
     </View>
   );
 }
 
+const circle = (size: number) => ({ width: size, height: size, borderRadius: size / 2 });
+
 function SosButton({ label, onPress }: { label: string; onPress: () => void }) {
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`SOS, ${label}`} onPress={onPress} style={styles.sos}>
-      <Text style={styles.sosText}>SOS</Text>
+      <Text style={styles.sosText} maxFontSizeMultiplier={maxScale.button}>
+        SOS
+      </Text>
     </Pressable>
   );
 }
@@ -489,18 +501,14 @@ function SosButton({ label, onPress }: { label: string; onPress: () => void }) {
 function SosSheet({ open, onClose, onShare }: { open: boolean; onClose: () => void; onShare: () => void }) {
   const c: Copy = useCopy();
   return (
-    <Modal transparent visible={open} animationType="fade" onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <View style={styles.sheet}>
-          <Display size={26}>{c.getHelp}</Display>
-          <Body color={colors.ink2}>{c.getHelpBody}</Body>
-          <Button title={c.callPolice} icon="phone" variant="danger" onPress={() => Linking.openURL('tel:10111').catch(() => {})} />
-          <Button title={c.callEmergency} icon="phone" variant="dark" onPress={() => Linking.openURL('tel:112').catch(() => {})} />
-          <Button title={c.sendLocation} icon="share" variant="outline" size="medium" onPress={onShare} />
-          <Button title={c.imOk} variant="quiet" onPress={onClose} />
-        </View>
-      </View>
-    </Modal>
+    <Sheet open={open} onClose={onClose} closeLabel={c.imOk} dismissable={false}>
+      <Display size={26}>{c.getHelp}</Display>
+      <Body color={colors.ink2}>{c.getHelpBody}</Body>
+      <Button title={c.callPolice} icon="phone" variant="danger" onPress={() => Linking.openURL('tel:10111').catch(() => {})} />
+      <Button title={c.callEmergency} icon="phone" variant="dark" onPress={() => Linking.openURL('tel:112').catch(() => {})} />
+      <Button title={c.sendLocation} icon="share" variant="outline" size="medium" onPress={onShare} />
+      <Button title={c.imOk} variant="quiet" onPress={onClose} />
+    </Sheet>
   );
 }
 
@@ -517,12 +525,9 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     padding: 14,
   },
-  rings: { height: 260, alignItems: 'center', justifyContent: 'center', marginVertical: 16 },
+  rings: { alignItems: 'center', justifyContent: 'center', marginVertical: 16 },
   ringOuter: {
     position: 'absolute',
-    width: 260,
-    height: 260,
-    borderRadius: 130,
     borderWidth: 3,
     borderColor: 'rgba(18,18,18,0.25)',
     alignItems: 'center',
@@ -530,18 +535,12 @@ const styles = StyleSheet.create({
   },
   ringMid: {
     position: 'absolute',
-    width: 190,
-    height: 190,
-    borderRadius: 95,
     borderWidth: 3,
     borderColor: 'rgba(18,18,18,0.4)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   ringCore: {
-    width: 120,
-    height: 120,
-    borderRadius: 60,
     backgroundColor: colors.ink,
     alignItems: 'center',
     justifyContent: 'center',
@@ -552,12 +551,11 @@ const styles = StyleSheet.create({
   found: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   dotLive: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.yellow },
   foundText: { fontFamily: fonts.bold, fontSize: 15, color: colors.yellow },
-  etaRow: { flexDirection: 'row', alignItems: 'baseline', gap: 10, marginTop: 4 },
+  etaRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 10, marginTop: 4 },
   inline: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   between: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   vehicle: { borderTopWidth: 1, borderColor: colors.dune, paddingTop: 14, gap: 2 },
   tiles: { flexDirection: 'row', gap: 8 },
-  map: { height: 280 },
   track: { height: 14, backgroundColor: colors.dune, borderRadius: 999, overflow: 'hidden' },
   trackFill: { height: '100%', backgroundColor: colors.ink, borderRadius: 999 },
   shareRow: {
@@ -573,7 +571,7 @@ const styles = StyleSheet.create({
   sos: {
     backgroundColor: colors.bad,
     borderRadius: 12,
-    height: 44,
+    minHeight: 44,
     minWidth: 64,
     paddingHorizontal: 14,
     alignItems: 'center',
@@ -582,23 +580,11 @@ const styles = StyleSheet.create({
   sosText: { fontFamily: fonts.heading, fontSize: 15, color: colors.chalk },
   notHere: {
     alignSelf: 'center',
-    width: 160,
-    height: 160,
-    borderRadius: 80,
     borderWidth: 4,
     borderStyle: 'dashed',
     borderColor: colors.stone,
     alignItems: 'center',
     justifyContent: 'center',
     marginVertical: 8,
-  },
-  backdrop: { flex: 1, backgroundColor: 'rgba(18,18,18,0.6)', justifyContent: 'flex-end' },
-  sheet: {
-    backgroundColor: colors.chalk,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    padding: 22,
-    paddingBottom: 32,
-    gap: 10,
   },
 });

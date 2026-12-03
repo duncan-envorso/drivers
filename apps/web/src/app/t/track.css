@@ -45,3 +45,16 @@
 .track-button.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
 .track-help { display: grid; gap: 8px; margin: 4px 0 12px; }
 .track-foot { text-align: center; }
+
+/* Small, short and large-text phones: nothing clipped, nothing sideways. */
+.track { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; overflow-wrap: anywhere; }
+.track-button { touch-action: manipulation; padding: 10px 14px; text-align: center; }
+.track-plate { max-width: 100%; font-size: clamp(1.2rem, 7vw, 1.5rem); }
+.track-map { height: min(300px, 45vh); min-height: 200px; }
+@media (max-width: 360px) {
+  .track { padding: 0 12px 24px; }
+  .track h1 { font-size: 1.5rem; }
+  .track-status, .track-card { padding: 14px; }
+  .track-amount { font-size: 1.75rem; }
+}
+@media (prefers-reduced-motion: reduce) { .track * { transition: none !important; animation: none !important; } }

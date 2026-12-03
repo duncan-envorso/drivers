@@ -57,7 +57,9 @@ export function Wordmark({
       accessibilityLabel={tag ? `Hamba ${tag}` : 'Hamba'}
     >
       <Mark size={size * 1.33} bg={markBg} fg={markFg} />
+      {/* A logo: it keeps its size next to the mark whatever the phone's text size. */}
       <Text
+        maxFontSizeMultiplier={1}
         style={{
           fontFamily: 'Archivo_900Black',
           fontSize: size,
@@ -70,7 +72,10 @@ export function Wordmark({
       </Text>
       {tag && (
         <View style={{ backgroundColor: '#0B3C5D', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3 }}>
-          <Text style={{ fontFamily: 'AtkinsonHyperlegible_700Bold', fontSize: 13, color: '#FFFFFF', letterSpacing: 0.8 }}>
+          <Text
+            maxFontSizeMultiplier={1.2}
+            style={{ fontFamily: 'AtkinsonHyperlegible_700Bold', fontSize: 13, color: '#FFFFFF', letterSpacing: 0.8 }}
+          >
             {tag}
           </Text>
         </View>

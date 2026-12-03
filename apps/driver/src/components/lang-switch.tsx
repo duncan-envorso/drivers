@@ -1,7 +1,7 @@
 import { LANGS, LANG_NAMES } from '@drivers/shared';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useLang } from '@/lib/lang';
-import { colors, fonts } from './ui';
+import { colors, fonts, maxScale } from './ui';
 
 /** EN | AF in a pill, for the top corner of screens before sign-in and the settings sheet. */
 export function LangSwitch() {
@@ -19,7 +19,7 @@ export function LangSwitch() {
             onPress={() => setLang(l)}
             style={[styles.opt, on && { backgroundColor: colors.ink }]}
           >
-            <Text style={[styles.text, { color: on ? colors.chalk : colors.ink }]}>{l.toUpperCase()}</Text>
+            <Text style={[styles.text, { color: on ? colors.chalk : colors.ink }]} maxFontSizeMultiplier={maxScale.button}>{l.toUpperCase()}</Text>
           </Pressable>
         );
       })}

@@ -14,10 +14,11 @@ So far it has four pieces:
 The product is called **Hamba** (isiXhosa for "go"). The look is built for cheap Android phones in full sun: ink text on yellow, sand and white, big type, and one big yellow button per screen.
 
 - **Colours, type and components** live in `apps/*/src/components/ui.tsx` (the same file in both apps) and `apps/web/src/app/globals.css`. Yellow `#FFC72C`, Atlantic `#0B3C5D`, Ink `#121212`, Sand `#F4EAD5`.
-- **Fonts**: Archivo (800, 900) for headings, buttons and numbers; Atkinson Hyperlegible (400, 700) for reading. Latin subsets ship inside the apps and the dashboard (about 135 KB), so nothing downloads. Licences are next to the files.
+- **Fonts**: Archivo (800, 900) for headings, buttons and numbers; Atkinson Hyperlegible (400, 700) for reading. Latin subsets ship inside the apps (about 135 KB) and the dashboard (as WOFF2, about 54 KB), so nothing downloads from Google. Licences are next to the files.
 - **Logo**: the rising H in `apps/*/src/components/brand.tsx` and `apps/web/src/components/brand.tsx`. The rider app icon is yellow, the driver app icon is ink, so drivers can tell them apart.
 - **Words**: every screen's copy is in `apps/*/src/lib/copy.ts` in English and Afrikaans, and the shared trip and document text is in `packages/shared/src/i18n.ts`. Afrikaans is written the way Atlantis speaks it ("driver", not "bestuurder"). isiXhosa is waiting for a first-language writer; don't machine-translate it.
-- **Data saver**: the rider map is off until the rider asks for it, and the choice is remembered on the phone.
+- **Data saver**: the rider map is off until the rider asks for it, and the choice is remembered on the phone. Maps draw without 3D buildings, tilt or rotation and at most 1.5× pixel density, so they stay smooth on cheap phones.
+- **Small phones and big text**: every screen fits 320 × 568 with the phone's text size at 200 %. Body text follows the phone's setting; titles, buttons and big numbers grow less and shrink to fit. `useLayout` in `ui.tsx` says when to stack things side by side and shrink big decorations.
 
 ## Layout
 

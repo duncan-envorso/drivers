@@ -4,7 +4,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Image, ScrollView, StyleSheet, View } from 'react-native';
-import { Badge, Body, Button, Card, Display, ErrorText, Field, Screen, TopBar, colors } from '@/components/ui';
+import { Badge, Body, Button, Card, Display, ErrorText, Field, Pair, Screen, TopBar, colors, useLayout } from '@/components/ui';
 import { useCopy, useErrorText } from '@/lib/copy';
 import { useDriver } from '@/lib/driver';
 import { stateLabel } from '@/lib/labels';
@@ -21,6 +21,7 @@ function formatDate(iso: string) {
 
 export default function DocumentScreen() {
   const c = useCopy();
+  const { stack } = useLayout();
   const { lang } = useLang();
   const errorText = useErrorText();
   const { type } = useLocalSearchParams<{ type: string }>();
@@ -106,10 +107,10 @@ export default function DocumentScreen() {
 
         <View style={{ gap: 10, marginTop: 6 }}>
           <Button title={c.takePhoto} icon="camera" onPress={takePhoto} />
-          <View style={styles.pair}>
-            <Button title={c.choosePhoto} variant="outline" size="medium" onPress={choosePhoto} style={{ flex: 1 }} />
-            <Button title={c.choosePdf} icon="file" variant="outline" size="medium" onPress={choosePdf} style={{ flex: 1 }} />
-          </View>
+          <Pair>
+            <Button title={c.choosePhoto} variant="outline" size="medium" onPress={choosePhoto} style={stack ? null : { flex: 1 }} />
+            <Button title={c.choosePdf} icon="file" variant="outline" size="medium" onPress={choosePdf} style={stack ? null : { flex: 1 }} />
+          </Pair>
         </View>
 
         {file && (
@@ -143,6 +144,5 @@ export default function DocumentScreen() {
 
 const styles = StyleSheet.create({
   container: { padding: 20, paddingBottom: 40, gap: 12 },
-  pair: { flexDirection: 'row', gap: 10 },
   image: { width: '100%', aspectRatio: 4 / 3 },
 });
