@@ -199,6 +199,8 @@ export function useTrip(tripId: string | null) {
   const [live, setLive] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const latestBroadcast = useRef(0);
+  // The last answer, so a check that finds nothing new doesn't redraw the screen.
+  const lastSeen = useRef('');
 
   const refresh = useCallback(async () => {
     if (!tripId) return;
@@ -208,6 +210,9 @@ export function useTrip(tripId: string | null) {
       return;
     }
     setError(null);
+    const seen = JSON.stringify(data);
+    if (seen === lastSeen.current) return;
+    lastSeen.current = seen;
     const next = data as Trip;
     setTrip(next);
     // Use the stored position only if it's newer than the last broadcast.
@@ -220,6 +225,7 @@ export function useTrip(tripId: string | null) {
     setTrip(null);
     setDriverPosition(null);
     latestBroadcast.current = 0;
+    lastSeen.current = '';
     refresh();
   }, [refresh]);
 
@@ -241,7 +247,10 @@ export function useTrip(tripId: string | null) {
         .on('broadcast', { event: 'location' }, ({ payload }) => {
           const p = payload as DriverPosition;
           latestBroadcast.current = new Date(p.at).getTime();
-          setDriverPosition(p);
+          // A car standing still doesn't need the map and ETA redrawn.
+          setDriverPosition((cur) =>
+            cur && cur.lat === p.lat && cur.lng === p.lng && cur.heading === p.heading ? cur : p,
+          );
         })
         .subscribe((s) => setLive(s === 'SUBSCRIBED'));
     })();

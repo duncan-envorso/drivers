@@ -35,6 +35,7 @@ function html() {
 <script src="${MAPLIBRE}/maplibre-gl.js"></script>
 <style>
   html,body,#map{margin:0;height:100%;background:#F4EAD5}
+  .maplibregl-ctrl-attrib{font-size:11px}
   .pin{width:18px;height:18px;border-radius:50%;border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4)}
   .pickup{background:#13703A}.dropoff{background:#121212;border-radius:4px}.me{background:#0B3C5D;width:14px;height:14px}
   .car{width:32px;height:32px;border-radius:50%;background:#121212;border:3px solid #FFC72C;
@@ -44,9 +45,18 @@ function html() {
 </head><body><div id="map"></div><script>
   const post = (m) => window.ReactNativeWebView.postMessage(JSON.stringify(m));
   window.onerror = (msg) => post({ type: 'error', message: String(msg) });
+  // Light on cheap phones: no rotation, tilt or 3D buildings, no fades, at
+  // most 1.5 screen pixels per map pixel (sharp enough, a lot less to draw).
   const map = new maplibregl.Map({
-    container: 'map', style: '${STYLE}', attributionControl: { compact: true },
+    container: 'map', attributionControl: { compact: true },
     center: [${DEFAULT_CENTER.lng}, ${DEFAULT_CENTER.lat}], zoom: 12,
+    pixelRatio: Math.min(window.devicePixelRatio || 1, 1.5),
+    maxZoom: 17, maxPitch: 0, fadeDuration: 0, renderWorldCopies: false,
+    dragRotate: false, pitchWithRotate: false, touchPitch: false,
+  });
+  map.touchZoomRotate.disableRotation();
+  map.setStyle('${STYLE}', {
+    transformStyle: (_, next) => ({ ...next, layers: next.layers.filter((l) => l.type !== 'fill-extrusion') }),
   });
   const markers = {};
   function el(kind) {
@@ -124,6 +134,10 @@ export function TripMap({
         javaScriptEnabled
         // The map library and tiles are cached between trips, so later trips use little data.
         cacheEnabled
+        // A large system font setting shouldn't blow up the map's labels.
+        textZoom={100}
+        overScrollMode="never"
+        setBuiltInZoomControls={false}
         style={{ backgroundColor: t.bg }}
       />
     </View>

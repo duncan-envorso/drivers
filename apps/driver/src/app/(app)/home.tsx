@@ -21,6 +21,8 @@ import {
   Screen,
   colors,
   fonts,
+  maxScale,
+  useLayout,
   type Tone,
 } from '@/components/ui';
 import { useCopy, useErrorText } from '@/lib/copy';
@@ -46,6 +48,9 @@ export default function Home() {
   const [toggleError, setToggleError] = useState<string | null>(null);
   const [stats, setStats] = useState<{ rides: number; earnedCents: number } | null>(null);
   const dispatch = useDispatch();
+  const L = useLayout();
+  // The big round button: smaller on small screens, a little bigger for big text.
+  const bigSize = Math.min(L.width - 2 * L.gutter, Math.max(L.shrink(236), L.bigText ? 216 : 0));
   const isOnline = data?.driver.is_online ?? false;
   const { setOnline: setDispatchOnline } = dispatch;
   const driverId = data?.driver.user_id ?? null;
@@ -115,12 +120,12 @@ export default function Home() {
 
   return (
     <Screen bg={colors.chalk}>
-      <View style={styles.header}>
+      <View style={[styles.header, { paddingHorizontal: L.gutter }]}>
         <Wordmark size={24} tag={c.driverTag} />
         <SosButton />
       </View>
       <ScrollView
-        contentContainerStyle={styles.page}
+        contentContainerStyle={[styles.page, { padding: L.gutter }]}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={reload} colors={[colors.ink]} />}
       >
         <View style={styles.statusRow}>
@@ -129,7 +134,7 @@ export default function Home() {
             {isOnline ? c.online : c.offline}
           </Body>
         </View>
-        <Display size={30}>{morning ? c.greeting(first) : c.greetingAfternoon(first)}</Display>
+        <Display size={L.short ? 26 : 30}>{morning ? c.greeting(first) : c.greetingAfternoon(first)}</Display>
 
         <View style={styles.bigWrap}>
           <Pressable
@@ -140,6 +145,7 @@ export default function Home() {
             onPress={toggle}
             style={({ pressed }) => [
               styles.big,
+              { width: bigSize, height: bigSize, borderRadius: bigSize / 2 },
               isOnline ? styles.bigOnline : styles.bigOffline,
               blocked && styles.bigBlocked,
               pressed && { transform: [{ translateY: 4 }], borderBottomWidth: 6 },
@@ -149,11 +155,20 @@ export default function Home() {
               <ActivityIndicator size="large" color={isOnline ? colors.yellow : colors.ink} />
             ) : (
               <>
-                <Icon name="power" size={44} strokeWidth={2.8} color={isOnline ? colors.yellow : colors.ink} />
-                <Text style={[styles.bigText, { color: isOnline ? colors.yellow : colors.ink }]}>
+                <Icon name="power" size={Math.round(bigSize * 0.18)} strokeWidth={2.8} color={isOnline ? colors.yellow : colors.ink} />
+                <Text
+                  style={[styles.bigText, { color: isOnline ? colors.yellow : colors.ink }]}
+                  maxFontSizeMultiplier={maxScale.number}
+                  numberOfLines={2}
+                  adjustsFontSizeToFit
+                >
                   {isOnline ? c.goOffline : c.goOnline}
                 </Text>
-                <Text style={[styles.bigSub, { color: isOnline ? colors.chalk : colors.ink }]}>
+                <Text
+                  style={[styles.bigSub, { color: isOnline ? colors.chalk : colors.ink }]}
+                  maxFontSizeMultiplier={maxScale.button}
+                  numberOfLines={2}
+                >
                   {isOnline ? c.goOfflineSub : c.goOnlineSub}
                 </Text>
               </>
@@ -181,7 +196,7 @@ export default function Home() {
           />
         )}
 
-        <View style={styles.stats}>
+        <View style={[styles.stats, L.bigText && L.narrow && { flexDirection: 'column' }]}>
           <Card tint={colors.sand} style={{ flex: 1 }}>
             <Label>{c.ridesToday}</Label>
             <Big size={30}>{stats ? String(stats.rides) : '–'}</Big>
@@ -264,9 +279,7 @@ const styles = StyleSheet.create({
   statusDot: { width: 12, height: 12, borderRadius: 6 },
   bigWrap: { alignItems: 'center', paddingVertical: 14 },
   big: {
-    width: 236,
-    height: 236,
-    borderRadius: 118,
+    paddingHorizontal: 16,
     borderWidth: 6,
     borderBottomWidth: 14,
     borderColor: colors.ink,

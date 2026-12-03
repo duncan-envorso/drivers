@@ -18,7 +18,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, BackHandler, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, BackHandler, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Icon, Wordmark } from '@/components/brand';
 import { LangSwitch } from '@/components/lang-switch';
 import { PlaceSearch } from '@/components/place-search';
@@ -39,10 +39,13 @@ import {
   RouteSummary,
   RowButton,
   Screen,
+  Sheet,
   Stepper,
   TopBar,
   colors,
   fonts,
+  maxScale,
+  useLayout,
 } from '@/components/ui';
 import { useAuth } from '@/lib/auth';
 import { useCopy, useErrorText } from '@/lib/copy';
@@ -73,6 +76,8 @@ const waitText = (seconds: number) => (seconds >= 60 ? `${Math.round(seconds / 6
 
 export default function Home() {
   const c = useCopy();
+  const L = useLayout();
+  const pad = { paddingHorizontal: L.gutter };
   const errorText = useErrorText();
   const { session } = useAuth();
   const userId = session?.user.id ?? '';
@@ -386,8 +391,8 @@ export default function Home() {
     return (
       <Screen>
         <TopBar onBack={chooseAnother} backLabel={c.back} />
-        <ScrollView contentContainerStyle={styles.page}>
-          <View style={styles.notHere}>
+        <ScrollView contentContainerStyle={[styles.page, pad]}>
+          <View style={[styles.notHere, round(L.shrink(180))]}>
             <Icon name="pin" size={64} color={colors.stone} strokeWidth={2} />
           </View>
           <Display size={32}>
@@ -402,14 +407,16 @@ export default function Home() {
               <View style={styles.chips}>
                 {areas.map((a) => (
                   <View key={a} style={styles.chip}>
-                    <Text style={styles.chipText}>{a}</Text>
+                    <Text style={styles.chipText} maxFontSizeMultiplier={maxScale.button}>
+                      {a}
+                    </Text>
                   </View>
                 ))}
               </View>
             </View>
           )}
         </ScrollView>
-        <View style={styles.footer}>
+        <View style={[styles.footer, pad]}>
           <Button title={c.chooseAnother} onPress={chooseAnother} />
         </View>
       </Screen>
@@ -434,7 +441,7 @@ export default function Home() {
       <Screen bg={colors.chalk}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
           <TopBar title={c.checkRide} onBack={() => setConfirming(false)} backLabel={c.back} />
-          <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
+          <ScrollView contentContainerStyle={[styles.page, pad]} keyboardShouldPersistTaps="handled">
             <Card tint={colors.sand}>
               <RouteSummary
                 fromLabel={c.from}
@@ -448,9 +455,9 @@ export default function Home() {
             {quote ? (
               <>
                 <View style={styles.fareRow}>
-                  <View>
+                  <View style={{ flexShrink: 1, minWidth: '60%' }}>
                     <Label>{cheaper ? c.yourShare : c.yourFare}</Label>
-                    <Big size={72}>{fare}</Big>
+                    <Big size={L.short ? 60 : 72}>{fare}</Big>
                   </View>
                   <Badge tone="ok">{c.fixedPrice}</Badge>
                 </View>
@@ -547,7 +554,7 @@ export default function Home() {
             </View>
             <ErrorText>{error}</ErrorText>
           </ScrollView>
-          <View style={styles.footer}>
+          <View style={[styles.footer, pad]}>
             <Button
               title={invite ? c.joinRide : c.requestRide}
               right={fare ? `${fare} · ${needsCard ? c.cardLower : c.cashLower}` : undefined}
@@ -567,7 +574,7 @@ export default function Home() {
   const first = name?.split(' ')[0];
   return (
     <Screen>
-      <ScrollView contentContainerStyle={styles.home} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={[styles.home, { padding: L.gutter }]} keyboardShouldPersistTaps="handled">
         <View style={styles.header}>
           <Wordmark size={24} />
           <Pressable
@@ -577,7 +584,9 @@ export default function Home() {
             style={styles.profile}
           >
             {first ? (
-              <Text style={styles.profileText}>{first[0]?.toUpperCase()}</Text>
+              <Text style={styles.profileText} maxFontSizeMultiplier={maxScale.fixed}>
+                {first[0]?.toUpperCase()}
+              </Text>
             ) : (
               <Icon name="user" size={22} />
             )}
@@ -607,7 +616,9 @@ export default function Home() {
                 {pickupText ?? c.whereAreYou}
               </Body>
             </View>
-            <Text style={styles.link}>{c.change}</Text>
+            <Text style={styles.link} maxFontSizeMultiplier={maxScale.button}>
+              {c.change}
+            </Text>
           </Pressable>
           <Pressable
             accessibilityRole="button"
@@ -616,7 +627,11 @@ export default function Home() {
             style={[styles.end, searching && setting === 'dropoff' && styles.endActive]}
           >
             <Icon name="square" size={22} strokeWidth={2.6} />
-            <Text style={[styles.whereTo, !dropoffLabel && { color: colors.stone }]} numberOfLines={2}>
+            <Text
+              style={[styles.whereTo, !dropoffLabel && { color: colors.stone }]}
+              numberOfLines={3}
+              maxFontSizeMultiplier={maxScale.heading}
+            >
               {dropoffLabel ?? c.whereTo}
             </Text>
           </Pressable>
@@ -625,9 +640,11 @@ export default function Home() {
         {invite ? (
           <Notice tone="highlight" icon="people" border>
             <Body bold>{c.joining(nameList(invite.riders.map((r) => r.first_name), c.and))}</Body>
-            <Text style={styles.link} onPress={stopJoining} accessibilityRole="button">
-              {c.dontJoin}
-            </Text>
+            <Pressable accessibilityRole="button" onPress={stopJoining} hitSlop={8} style={styles.linkButton}>
+              <Text style={styles.link} maxFontSizeMultiplier={maxScale.button}>
+                {c.dontJoin}
+              </Text>
+            </Pressable>
           </Notice>
         ) : (
           <Pressable accessibilityRole="button" onPress={() => setCodeOpen(true)} style={styles.infoRow}>
@@ -713,7 +730,12 @@ export default function Home() {
             <Body muted size={14}>
               {setting === 'pickup' ? c.tapMapPickup : c.tapMapDropoff}
             </Body>
-            <TripMap markers={markers} onTap={onTap} fitKey={pickup && !dropoff ? 'pickup' : 'both'} style={styles.map} />
+            <TripMap
+              markers={markers}
+              onTap={onTap}
+              fitKey={pickup && !dropoff ? 'pickup' : 'both'}
+              style={{ height: Math.max(220, Math.min(320, L.height * 0.42)) }}
+            />
           </View>
         )}
 
@@ -722,7 +744,9 @@ export default function Home() {
           <Body size={15} style={{ flex: 1 }}>
             {showMap ? c.dataSaverOff : c.dataSaverOn}
           </Body>
-          <Text style={styles.link}>{showMap ? c.hideMap : c.showMap}</Text>
+          <Text style={styles.link} maxFontSizeMultiplier={maxScale.button}>
+            {showMap ? c.hideMap : c.showMap}
+          </Text>
         </Pressable>
         <View style={styles.infoRow}>
           <Icon name="cash" size={22} color={colors.atlantic} strokeWidth={2.2} />
@@ -770,27 +794,21 @@ function JoinWithCode({
   }
 
   return (
-    <Modal transparent visible={open} animationType="fade" onRequestClose={onClose}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
-        <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel={c.close}>
-          <Pressable style={styles.sheet} onPress={() => {}}>
-            <Heading size={22}>{c.joinCodeTitle}</Heading>
-            <Body color={colors.ink2}>{c.joinCodeBody}</Body>
-            <Field
-              label={c.joinCodeLabel}
-              value={code}
-              onChangeText={(t) => setCode(t.replace(/\D/g, '').slice(0, 4))}
-              keyboardType="number-pad"
-              maxLength={4}
-              autoFocus
-            />
-            <ErrorText>{error}</ErrorText>
-            <Button title={c.findRide} onPress={find} loading={busy} disabled={!valid} />
-            <Button title={c.close} variant="quiet" onPress={onClose} />
-          </Pressable>
-        </Pressable>
-      </KeyboardAvoidingView>
-    </Modal>
+    <Sheet open={open} onClose={onClose} closeLabel={c.close}>
+      <Heading size={22}>{c.joinCodeTitle}</Heading>
+      <Body color={colors.ink2}>{c.joinCodeBody}</Body>
+      <Field
+        label={c.joinCodeLabel}
+        value={code}
+        onChangeText={(t) => setCode(t.replace(/\D/g, '').slice(0, 4))}
+        keyboardType="number-pad"
+        maxLength={4}
+        autoFocus
+      />
+      <ErrorText>{error}</ErrorText>
+      <Button title={c.findRide} onPress={find} loading={busy} disabled={!valid} />
+      <Button title={c.close} variant="quiet" onPress={onClose} />
+    </Sheet>
   );
 }
 
@@ -798,23 +816,22 @@ function JoinWithCode({
 function Settings({ open, onClose }: { open: boolean; onClose: () => void }) {
   const c = useCopy();
   return (
-    <Modal transparent visible={open} animationType="fade" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel={c.close}>
-        <Pressable style={styles.sheet} onPress={() => {}}>
-          <Heading size={22}>{c.settings}</Heading>
-          <View style={styles.inline}>
-            <Body bold style={{ flex: 1 }}>
-              {c.language}
-            </Body>
-            <LangSwitch />
-          </View>
-          <Button title={c.signOut} icon="signOut" variant="outline" onPress={() => supabase.auth.signOut()} />
-          <Button title={c.close} variant="quiet" onPress={onClose} />
-        </Pressable>
-      </Pressable>
-    </Modal>
+    <Sheet open={open} onClose={onClose} closeLabel={c.close}>
+      <Heading size={22}>{c.settings}</Heading>
+      <View style={[styles.inline, { flexWrap: 'wrap' }]}>
+        <Body bold style={{ flex: 1 }}>
+          {c.language}
+        </Body>
+        <LangSwitch />
+      </View>
+      <Button title={c.signOut} icon="signOut" variant="outline" onPress={() => supabase.auth.signOut()} />
+      <Button title={c.close} variant="quiet" onPress={onClose} />
+    </Sheet>
   );
 }
+
+/** Width, height and radius for a circle of this size. */
+const round = (size: number) => ({ width: size, height: size, borderRadius: size / 2 });
 
 const styles = StyleSheet.create({
   home: { padding: 20, paddingBottom: 40, gap: 16 },
@@ -838,6 +855,7 @@ const styles = StyleSheet.create({
   endActive: { backgroundColor: colors.highlight },
   whereTo: { fontFamily: fonts.bold, fontSize: 20, color: colors.ink, flex: 1 },
   link: { fontFamily: fonts.bold, fontSize: 15, color: colors.atlantic, textDecorationLine: 'underline' },
+  linkButton: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
   sectionHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 4 },
   placeIcon: {
     width: 40,
@@ -847,7 +865,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  map: { height: 320 },
   infoRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -858,15 +875,12 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     minHeight: 52,
   },
-  fareRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12 },
+  fareRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12 },
   working: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 20 },
   inline: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   pair: { flexDirection: 'row', gap: 10 },
   notHere: {
     alignSelf: 'center',
-    width: 180,
-    height: 180,
-    borderRadius: 90,
     borderWidth: 4,
     borderStyle: 'dashed',
     borderColor: colors.stone,
@@ -884,13 +898,4 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   chipText: { fontFamily: fonts.bold, fontSize: 15, color: colors.ink },
-  backdrop: { flex: 1, backgroundColor: 'rgba(18,18,18,0.6)', justifyContent: 'flex-end' },
-  sheet: {
-    backgroundColor: colors.chalk,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    padding: 22,
-    paddingBottom: 32,
-    gap: 16,
-  },
 });

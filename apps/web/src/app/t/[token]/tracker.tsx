@@ -28,15 +28,22 @@ export function Tracker({ token, lang, initial }: { token: string; lang: Lang; i
   useEffect(() => {
     if (!active || gone) return;
     let stopped = false;
+    let last = '';
     const check = async () => {
-      // Nothing to do while the phone is off or the tab is hidden.
+      // Nothing to do while the phone is off, the tab is hidden or there's no signal.
       if (document.visibilityState === 'hidden') return;
+      if (!navigator.onLine) return setOffline(true);
       try {
         const res = await fetch(`/api/track/${token}`, { cache: 'no-store' });
         if (stopped) return;
         if (res.status === 404) return setGone(true);
         if (!res.ok) throw new Error(String(res.status));
-        setView((await res.json()) as TrackView);
+        // Redraw only when something changed: cheap phones notice.
+        const text = await res.text();
+        if (text !== last) {
+          last = text;
+          setView(JSON.parse(text) as TrackView);
+        }
         setOffline(false);
         setCheckedAt(new Date());
       } catch {
@@ -45,10 +52,12 @@ export function Tracker({ token, lang, initial }: { token: string; lang: Lang; i
     };
     const timer = setInterval(check, POLL_MS);
     document.addEventListener('visibilitychange', check);
+    window.addEventListener('online', check);
     return () => {
       stopped = true;
       clearInterval(timer);
       document.removeEventListener('visibilitychange', check);
+      window.removeEventListener('online', check);
     };
   }, [token, active, gone]);
 

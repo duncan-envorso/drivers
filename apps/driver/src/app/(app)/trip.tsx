@@ -17,7 +17,9 @@ import {
   Notice,
   Hero,
   Screen,
+  Pair,
   colors,
+  useLayout,
 } from '@/components/ui';
 import { useCopy, useErrorText } from '@/lib/copy';
 import { useDispatch } from '@/lib/dispatch';
@@ -26,6 +28,8 @@ import { openDirections } from '@/lib/navigation';
 
 export default function TripScreen() {
   const c = useCopy();
+  const L = useLayout();
+  const pad = { paddingHorizontal: L.gutter };
   const { lang } = useLang();
   const errorText = useErrorText();
   const { current, advance, cancel, live } = useDispatch();
@@ -100,7 +104,7 @@ export default function TripScreen() {
   if (riding) {
     return (
       <Screen bg={colors.chalk} edges={['bottom']}>
-        <Hero bg={colors.yellow} style={styles.yellowHead}>
+        <Hero bg={colors.yellow} style={[styles.yellowHead, pad]}>
           <View style={styles.between}>
             <Body bold size={15} style={{ flex: 1 }}>
               {stops.length > 1
@@ -110,13 +114,13 @@ export default function TripScreen() {
             </Body>
             <SosButton />
           </View>
-          <Display size={30}>{c.collectFrom(rider)}</Display>
-          <Big size={88}>{fare}</Big>
+          <Display size={L.short ? 26 : 30}>{c.collectFrom(rider)}</Display>
+          <Big size={L.short ? 68 : 88}>{fare}</Big>
           <Body bold size={17}>
             {c.agreedUpfront(trip.needs_card ? c.card : c.cashOrCard)}
           </Body>
         </Hero>
-        <ScrollView contentContainerStyle={styles.page}>
+        <ScrollView contentContainerStyle={[styles.page, { padding: L.gutter }]}>
           {!!trip.dropoff_note && <Notice tone="neutral" icon="pin">{c.noteFrom(rider, trip.dropoff_note)}</Notice>}
           {aboard.length > 1 && (
             <Card tint={colors.sand} style={{ gap: 6 }}>
@@ -130,10 +134,10 @@ export default function TripScreen() {
                 ))}
             </Card>
           )}
-          <View style={styles.pair}>
-            <Button title={c.googleMaps} icon="directions" variant="outline" size="medium" onPress={() => openDirections(target, 'google')} style={{ flex: 1 }} />
-            <Button title={c.waze} icon="directions" variant="outline" size="medium" onPress={() => openDirections(target, 'waze')} style={{ flex: 1 }} />
-          </View>
+          <Pair>
+            <Button title={c.googleMaps} icon="directions" variant="outline" size="medium" onPress={() => openDirections(target, 'google')} style={L.stack ? null : { flex: 1 }} />
+            <Button title={c.waze} icon="directions" variant="outline" size="medium" onPress={() => openDirections(target, 'waze')} style={L.stack ? null : { flex: 1 }} />
+          </Pair>
           {!live && <Badge tone="warn">{c.weakConnection}</Badge>}
           <ErrorText>{error}</ErrorText>
           <Body bold>{c.howPaid(rider)}</Body>
@@ -158,13 +162,13 @@ export default function TripScreen() {
   const atPickupShared = atPickup && !!share;
   return (
     <Screen bg={colors.chalk}>
-      <View style={styles.header}>
+      <View style={[styles.header, pad]}>
         <Heading size={18} style={{ flex: 1 }}>
           {atPickup ? c.atPickup : driverStatusText(trip.status, lang)}
         </Heading>
         <SosButton />
       </View>
-      <ScrollView contentContainerStyle={styles.page}>
+      <ScrollView contentContainerStyle={[styles.page, { padding: L.gutter }]}>
         {share ? (
           <>
             <View>
@@ -226,10 +230,10 @@ export default function TripScreen() {
           </Body>
           {!!trip.pickup_note && <Body color={colors.ink2}>{c.noteFrom(rider, trip.pickup_note)}</Body>}
           {!atPickup && (
-            <View style={[styles.pair, { marginTop: 8 }]}>
-              <Button title={c.googleMaps} icon="directions" variant="dark" size="medium" onPress={() => openDirections(target, 'google')} style={{ flex: 1 }} />
-              <Button title={c.waze} icon="directions" variant="dark" size="medium" onPress={() => openDirections(target, 'waze')} style={{ flex: 1 }} />
-            </View>
+            <Pair style={{ marginTop: 8 }}>
+              <Button title={c.googleMaps} icon="directions" variant="dark" size="medium" onPress={() => openDirections(target, 'google')} style={L.stack ? null : { flex: 1 }} />
+              <Button title={c.waze} icon="directions" variant="dark" size="medium" onPress={() => openDirections(target, 'waze')} style={L.stack ? null : { flex: 1 }} />
+            </Pair>
           )}
         </Card>
 
@@ -241,7 +245,7 @@ export default function TripScreen() {
         {!live && <Badge tone="warn">{c.weakConnection}</Badge>}
         <ErrorText>{error}</ErrorText>
       </ScrollView>
-      <View style={styles.footer}>
+      <View style={[styles.footer, pad]}>
         {atPickup ? (
           <Button
             title={share ? c.startShared : c.startTrip(rider)}
@@ -274,6 +278,5 @@ const styles = StyleSheet.create({
   footer: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 12 },
   inline: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   between: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
-  pair: { flexDirection: 'row', gap: 10 },
   stopRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
 });

@@ -8,15 +8,26 @@
  *
  * No fontWeight next to these families: on Android a weight on a custom font
  * makes React Native drop it for the system font.
+ *
+ * Small and cheap phones: everything here fits a 320 × 568 screen with the
+ * phone's text size turned up. Body text follows the phone's font setting (up
+ * to double); titles, big numbers and buttons grow less, and big numbers
+ * shrink to fit their line rather than spill or clip. `useLayout` tells
+ * screens when to stack side-by-side things and shrink big decorations.
  */
 import type { ReactNode } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
+  useWindowDimensions,
   type StyleProp,
   type TextInputProps,
   type TextStyle,
@@ -94,6 +105,70 @@ const TONES: Record<Tone, { bg: string; fg: string; icon: IconName }> = {
 };
 
 // ---------------------------------------------------------------------------
+// Screen size and text size
+// ---------------------------------------------------------------------------
+
+/** How far each kind of text may grow with the phone's font setting. */
+export const maxScale = {
+  body: 2,
+  label: 1.6,
+  heading: 1.5,
+  button: 1.4,
+  display: 1.3,
+  /** Fares, plates, codes and counts: already huge, and they shrink to fit. */
+  number: 1.2,
+  /** Text inside a fixed-size circle or square. */
+  fixed: 1,
+};
+
+export interface Layout {
+  width: number;
+  height: number;
+  fontScale: number;
+  /** Under 360 dp wide: most entry-level Androids (320–359). */
+  narrow: boolean;
+  /** Under 680 dp tall: older 16:9 phones, or the keyboard is up. */
+  short: boolean;
+  /** The phone's text size is turned up (130 % or more). */
+  bigText: boolean;
+  /** Put side-by-side things (two buttons, a value and its badge) on top of each other. */
+  stack: boolean;
+  /** Space at the screen's left and right edges. */
+  gutter: number;
+  /** A title or number size, smaller on narrow screens so it fits. */
+  fit: (size: number) => number;
+  /** A decoration's size (a ring, a big round button), smaller on small screens. */
+  shrink: (size: number) => number;
+}
+
+export function useLayout(): Layout {
+  const { width, height, fontScale } = useWindowDimensions();
+  const narrow = width < 360;
+  const short = height < 680;
+  const bigText = fontScale >= 1.3;
+  const fitRatio = narrow ? Math.max(0.8, width / 390) : 1;
+  const shrinkRatio = Math.min(1, width / 390, height / 760);
+  return {
+    width,
+    height,
+    fontScale,
+    narrow,
+    short,
+    bigText,
+    stack: narrow || bigText,
+    gutter: narrow ? 16 : 20,
+    fit: (size) => Math.round(size * fitRatio),
+    shrink: (size) => Math.round(size * Math.max(0.7, shrinkRatio)),
+  };
+}
+
+/** Two things side by side, or one above the other on a small screen or with big text. */
+export function Pair({ children, style, gap = 10 }: { children: ReactNode; style?: StyleProp<ViewStyle>; gap?: number }) {
+  const { stack } = useLayout();
+  return <View style={[{ flexDirection: stack ? 'column' : 'row', gap }, style]}>{children}</View>;
+}
+
+// ---------------------------------------------------------------------------
 // Layout
 // ---------------------------------------------------------------------------
 
@@ -147,7 +222,7 @@ export function TopBar({
         </Pressable>
       )}
       {!!title && (
-        <Text style={styles.topTitle} numberOfLines={2}>
+        <Text style={styles.topTitle} numberOfLines={2} maxFontSizeMultiplier={maxScale.heading}>
           {title}
         </Text>
       )}
@@ -177,7 +252,10 @@ export function Card({
         : border === 'soft'
           ? { borderWidth: 2, borderColor: colors.dune }
           : null;
-  return <View style={[styles.card, { backgroundColor: tint ?? colors.chalk }, b, style]}>{children}</View>;
+  const { narrow } = useLayout();
+  return (
+    <View style={[styles.card, narrow && styles.cardNarrow, { backgroundColor: tint ?? colors.chalk }, b, style]}>{children}</View>
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -187,10 +265,17 @@ export function Card({
 type TextProps = { children: ReactNode; style?: StyleProp<TextStyle>; color?: string; center?: boolean };
 
 /** Archivo Black: fares, screen titles, the things people read first. */
-export function Display({ children, style, color, size = 34, center }: TextProps & { size?: number }) {
+export function Display({ children, style, color, size: wanted = 34, center }: TextProps & { size?: number }) {
+  const { fit, width, gutter, fontScale } = useLayout();
+  // A long one-word place name ("Melkbosstrand") mustn't break mid-word: the
+  // size comes down until the longest word fits across the screen.
+  const longest = typeof children === 'string' ? Math.max(...children.split(/\s+/).map((w) => w.length)) : 0;
+  const wordFits = longest ? (width - 2 * gutter - 8) / (longest * 0.68 * Math.min(fontScale, maxScale.display)) : Infinity;
+  const size = Math.max(18, Math.min(fit(wanted), Math.floor(wordFits)));
   return (
     <Text
       accessibilityRole="header"
+      maxFontSizeMultiplier={maxScale.display}
       style={[
         styles.display,
         { fontSize: size, lineHeight: Math.round(size * 1.08), color: color ?? colors.ink },
@@ -208,6 +293,7 @@ export function Heading({ children, style, color, size = 20, center }: TextProps
   return (
     <Text
       accessibilityRole="header"
+      maxFontSizeMultiplier={maxScale.heading}
       style={[
         styles.heading,
         { fontSize: size, lineHeight: Math.round(size * 1.2), color: color ?? colors.ink },
@@ -236,6 +322,7 @@ export function Body({
 }: TextProps & { muted?: boolean; bold?: boolean; size?: number }) {
   return (
     <Text
+      maxFontSizeMultiplier={maxScale.body}
       style={[
         {
           fontFamily: bold ? fonts.bold : fonts.body,
@@ -254,13 +341,22 @@ export function Body({
 
 /** Small grey label above a value, e.g. "Pick up". Never under 13. */
 export function Label({ children, style, color }: TextProps) {
-  return <Text style={[styles.label, { color: color ?? colors.stone }, style]}>{children}</Text>;
+  return (
+    <Text maxFontSizeMultiplier={maxScale.label} style={[styles.label, { color: color ?? colors.stone }, style]}>
+      {children}
+    </Text>
+  );
 }
 
-/** Numbers that must not be misread: fares, plates, codes. */
-export function Big({ children, size = 56, color, style }: TextProps & { size?: number }) {
+/** Numbers that must not be misread: fares, plates, codes. One line, shrunk to fit if need be. */
+export function Big({ children, size: wanted = 56, color, style }: TextProps & { size?: number }) {
+  const size = useLayout().fit(wanted);
   return (
     <Text
+      numberOfLines={1}
+      adjustsFontSizeToFit
+      minimumFontScale={0.5}
+      maxFontSizeMultiplier={maxScale.number}
       style={[
         styles.display,
         { fontSize: size, lineHeight: Math.round(size * 1.0), color: color ?? colors.ink, letterSpacing: -0.5 },
@@ -306,6 +402,9 @@ export function Button({
   const v = variant === 'secondary' ? 'outline' : variant;
   const look = BUTTONS[v];
   const off = disabled || loading;
+  // A fare next to "Request ride" doesn't fit across a small screen: it goes underneath.
+  const { stack } = useLayout();
+  const split = !!right && !stack;
   return (
     <Pressable
       accessibilityRole="button"
@@ -317,7 +416,7 @@ export function Button({
         styles.button,
         size === 'medium' && styles.buttonMedium,
         look.box,
-        right ? styles.buttonSplit : null,
+        split ? styles.buttonSplit : right ? styles.buttonStacked : null,
         { opacity: disabled && !loading ? 0.45 : 1 },
         pressed && v !== 'quiet' && styles.pressed,
         pressed && v === 'primary' && styles.primaryPressed,
@@ -330,11 +429,21 @@ export function Button({
         <>
           <View style={styles.buttonMain}>
             {icon && <Icon name={icon} size={22} color={look.fg} />}
-            <Text style={[styles.buttonText, size === 'medium' && styles.buttonTextMedium, { color: look.fg }]}>
+            <Text
+              maxFontSizeMultiplier={maxScale.button}
+              style={[styles.buttonText, size === 'medium' && styles.buttonTextMedium, { color: look.fg }]}
+            >
               {title}
             </Text>
           </View>
-          {right && <Text style={[styles.buttonText, { color: look.fg }]}>{right}</Text>}
+          {right && (
+            <Text
+              maxFontSizeMultiplier={maxScale.button}
+              style={[split ? styles.buttonText : styles.buttonRightBelow, { color: look.fg }]}
+            >
+              {right}
+            </Text>
+          )}
         </>
       )}
     </Pressable>
@@ -380,7 +489,9 @@ export function Choice({
       ]}
     >
       {icon && <Icon name={icon} size={24} />}
-      <Text style={styles.choiceText}>{label}</Text>
+      <Text style={styles.choiceText} maxFontSizeMultiplier={maxScale.heading}>
+        {label}
+      </Text>
       {selected && !icon && <Icon name="check" size={22} />}
     </Pressable>
   );
@@ -405,7 +516,9 @@ export function TileButton({
       style={({ pressed }) => [styles.tile, pressed && styles.pressed, style]}
     >
       <Icon name={icon} size={24} />
-      <Text style={styles.tileText}>{label}</Text>
+      <Text style={styles.tileText} maxFontSizeMultiplier={maxScale.button}>
+        {label}
+      </Text>
     </Pressable>
   );
 }
@@ -460,7 +573,9 @@ export function Badge({ tone, children, icon }: { tone: Tone; children: ReactNod
   return (
     <View style={[styles.badge, { backgroundColor: c.bg }]}>
       {name && <Icon name={name} size={16} color={c.fg} strokeWidth={3} />}
-      <Text style={[styles.badgeText, { color: c.fg }]}>{children}</Text>
+      <Text style={[styles.badgeText, { color: c.fg }]} maxFontSizeMultiplier={maxScale.label}>
+        {children}
+      </Text>
     </View>
   );
 }
@@ -514,8 +629,16 @@ export function ErrorText({ children, style }: { children: ReactNode; style?: St
 export function Field({ label, style, ...props }: TextInputProps & { label: string }) {
   return (
     <View style={[styles.field, style as StyleProp<ViewStyle>]}>
-      <Text style={styles.fieldLabel}>{label}</Text>
-      <TextInput placeholderTextColor={colors.stone} {...props} style={styles.input} accessibilityLabel={label} />
+      <Text style={styles.fieldLabel} maxFontSizeMultiplier={maxScale.label}>
+        {label}
+      </Text>
+      <TextInput
+        placeholderTextColor={colors.stone}
+        maxFontSizeMultiplier={maxScale.heading}
+        {...props}
+        style={styles.input}
+        accessibilityLabel={label}
+      />
     </View>
   );
 }
@@ -544,13 +667,15 @@ export function Stepper({
       onPress={() => onChange(next)}
       style={[styles.step, { opacity: off ? 0.35 : 1 }]}
     >
-      <Text style={styles.stepText}>{sign}</Text>
+      <Text style={styles.stepText} maxFontSizeMultiplier={maxScale.fixed}>
+        {sign}
+      </Text>
     </Pressable>
   );
   return (
     <View style={styles.stepper}>
       {btn(lessLabel, '−', Math.max(min, value - 1), value <= min)}
-      <Text style={styles.count} accessibilityLiveRegion="polite">
+      <Text style={styles.count} accessibilityLiveRegion="polite" maxFontSizeMultiplier={maxScale.number}>
         {value}
       </Text>
       {btn(moreLabel, '+', Math.min(max, value + 1), value >= max)}
@@ -604,7 +729,14 @@ export function RouteSummary({
 /** The number plate, big enough to check from the kerb. */
 export function Plate({ children, size = 34 }: { children: string; size?: number }) {
   return (
-    <Text style={[styles.display, { fontSize: size, lineHeight: size * 1.05, letterSpacing: 0.5 }]} selectable>
+    <Text
+      style={[styles.display, { fontSize: size, lineHeight: size * 1.05, letterSpacing: 0.5 }]}
+      selectable
+      numberOfLines={1}
+      adjustsFontSizeToFit
+      minimumFontScale={0.5}
+      maxFontSizeMultiplier={maxScale.number}
+    >
       {children}
     </Text>
   );
@@ -621,17 +753,69 @@ export function Avatar({ name, size = 60, bg = colors.atlantic }: { name: string
   const fg = bg === colors.yellow ? colors.ink : colors.chalk;
   return (
     <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>
-      <Text style={[styles.display, { color: fg, fontSize: size * 0.38 }]}>{initials || '?'}</Text>
+      <Text style={[styles.display, { color: fg, fontSize: size * 0.38 }]} maxFontSizeMultiplier={maxScale.fixed}>
+        {initials || '?'}
+      </Text>
     </View>
+  );
+}
+
+/**
+ * A sheet from the bottom over a dimmed screen: SOS, settings, a code to type.
+ * It scrolls when it's taller than the screen (a short phone, big text or the
+ * keyboard up), so no button ends up off the top.
+ */
+export function Sheet({
+  open,
+  onClose,
+  closeLabel,
+  dismissable = true,
+  children,
+}: {
+  open: boolean;
+  onClose: () => void;
+  closeLabel: string;
+  /** Tapping outside closes it. Off for SOS, where a stray tap shouldn't. */
+  dismissable?: boolean;
+  children: ReactNode;
+}) {
+  const { height, gutter } = useLayout();
+  const insets = useSafeAreaInsets();
+  return (
+    <Modal transparent visible={open} animationType="fade" onRequestClose={onClose} statusBarTranslucent>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
+        <View style={styles.backdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={dismissable ? onClose : undefined}
+            accessibilityLabel={closeLabel}
+            importantForAccessibility={dismissable ? 'yes' : 'no'}
+          />
+          <View style={[styles.sheet, { maxHeight: height - insets.top - 24 }]}>
+            <ScrollView
+              bounces={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={[styles.sheetBody, { padding: gutter + 2, paddingBottom: Math.max(insets.bottom, 16) + 16 }]}
+            >
+              {children}
+            </ScrollView>
+          </View>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
   );
 }
 
 const styles = StyleSheet.create({
   center: { textAlign: 'center' },
+  backdrop: { flex: 1, backgroundColor: 'rgba(18,18,18,0.6)', justifyContent: 'flex-end' },
+  sheet: { backgroundColor: colors.chalk, borderTopLeftRadius: 24, borderTopRightRadius: 24, overflow: 'hidden' },
+  sheetBody: { gap: 12 },
   topBar: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, paddingTop: 8, minHeight: 56 },
   back: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
   topTitle: { fontFamily: fonts.heading, fontSize: 20, color: colors.ink, flexShrink: 1 },
   card: { borderRadius: 20, padding: 16 },
+  cardNarrow: { padding: 14 },
   display: { fontFamily: fonts.display, letterSpacing: -0.4 },
   heading: { fontFamily: fonts.heading },
   label: { fontFamily: fonts.body, fontSize: 14, lineHeight: 19 },
@@ -646,6 +830,8 @@ const styles = StyleSheet.create({
   },
   buttonMedium: { minHeight: 56 },
   buttonSplit: { justifyContent: 'space-between' },
+  buttonStacked: { flexDirection: 'column', gap: 2 },
+  buttonRightBelow: { fontFamily: fonts.bold, fontSize: 16, textAlign: 'center' },
   buttonMain: { flexDirection: 'row', alignItems: 'center', gap: 10, flexShrink: 1 },
   buttonText: { fontFamily: fonts.display, fontSize: 20, textAlign: 'center', flexShrink: 1 },
   buttonTextMedium: { fontFamily: fonts.heading, fontSize: 18 },

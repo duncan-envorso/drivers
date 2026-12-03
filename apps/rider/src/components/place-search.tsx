@@ -18,7 +18,7 @@ import {
   type SavedPlaces,
 } from '@/lib/places';
 import { Icon, type IconName } from './brand';
-import { colors, fonts } from './ui';
+import { colors, fonts, maxScale } from './ui';
 
 export interface PlaceOption {
   key: string;
@@ -132,7 +132,7 @@ export function PlaceSearch({
 
   return (
     <View>
-      <Text style={styles.label}>{savingAs === 'home' ? c.searchHome : savingAs === 'work' ? c.searchWork : label}</Text>
+      <Text maxFontSizeMultiplier={maxScale.label} style={styles.label}>{savingAs === 'home' ? c.searchHome : savingAs === 'work' ? c.searchWork : label}</Text>
       <View style={styles.inputRow}>
         <Icon name="search" size={22} color={colors.stone} />
         <TextInput
@@ -165,8 +165,8 @@ export function PlaceSearch({
               >
                 <Icon name={kind === 'home' ? 'home' : 'pin'} size={22} color={colors.atlantic} />
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.option}>{place ? title : kind === 'home' ? c.addHome : c.addWork}</Text>
-                  {place && <Text style={styles.detail}>{place.name}</Text>}
+                  <Text maxFontSizeMultiplier={maxScale.heading} style={styles.option}>{place ? title : kind === 'home' ? c.addHome : c.addWork}</Text>
+                  {place && <Text maxFontSizeMultiplier={maxScale.heading} style={styles.detail}>{place.name}</Text>}
                 </View>
               </Pressable>
               {place && (
@@ -176,7 +176,7 @@ export function PlaceSearch({
                   onPress={() => setSavingAs(kind)}
                   hitSlop={8}
                 >
-                  <Text style={styles.change}>{c.changeSaved}</Text>
+                  <Text maxFontSizeMultiplier={maxScale.heading} style={styles.change}>{c.changeSaved}</Text>
                 </Pressable>
               )}
             </View>
@@ -188,11 +188,11 @@ export function PlaceSearch({
         options.map((o) => (
           <Pressable key={o.key} accessibilityRole="button" onPress={o.onPress} style={styles.row}>
             <Icon name={o.icon} size={22} color={colors.atlantic} />
-            <Text style={styles.option}>{o.title}</Text>
+            <Text maxFontSizeMultiplier={maxScale.heading} style={styles.option}>{o.title}</Text>
           </Pressable>
         ))}
 
-      {!typing && recent.length > 0 && <Text style={styles.heading}>{c.recent}</Text>}
+      {!typing && recent.length > 0 && <Text maxFontSizeMultiplier={maxScale.heading} style={styles.heading}>{c.recent}</Text>}
 
       {list.map((p) => (
         <Pressable
@@ -205,11 +205,11 @@ export function PlaceSearch({
         >
           <Icon name={typing ? 'pin' : 'clock'} size={22} color={colors.stone} />
           <View style={{ flex: 1 }}>
-            <Text style={styles.name}>
+            <Text maxFontSizeMultiplier={maxScale.heading} style={styles.name}>
               {p.name}
               {picking === p.id ? ' …' : ''}
             </Text>
-            {!!p.detail && <Text style={styles.detail}>{p.detail}</Text>}
+            {!!p.detail && <Text maxFontSizeMultiplier={maxScale.heading} style={styles.detail}>{p.detail}</Text>}
           </View>
         </Pressable>
       ))}
@@ -217,12 +217,12 @@ export function PlaceSearch({
       {typing && canMore && !googleMode && !loading && (
         <Pressable accessibilityRole="button" onPress={() => setGoogleMode(true)} style={styles.row}>
           <Icon name="search" size={22} color={colors.atlantic} />
-          <Text style={styles.option}>{c.searchMore}</Text>
+          <Text maxFontSizeMultiplier={maxScale.heading} style={styles.option}>{c.searchMore}</Text>
         </Pressable>
       )}
-      {typing && results?.some((p) => p.googlePlaceId) && <Text style={styles.hint}>{c.fromGoogle}</Text>}
-      {typing && !loading && results?.length === 0 && !error && <Text style={styles.hint}>{c.noResults}</Text>}
-      {error && <Text style={[styles.hint, { color: colors.bad }]}>{error === 'offline' ? c.searchOffline : error === 'notFound' ? c.placeNotFound : c.searchDown}</Text>}
+      {typing && results?.some((p) => p.googlePlaceId) && <Text maxFontSizeMultiplier={maxScale.heading} style={styles.hint}>{c.fromGoogle}</Text>}
+      {typing && !loading && results?.length === 0 && !error && <Text maxFontSizeMultiplier={maxScale.heading} style={styles.hint}>{c.noResults}</Text>}
+      {error && <Text maxFontSizeMultiplier={maxScale.heading} style={[styles.hint, { color: colors.bad }]}>{error === 'offline' ? c.searchOffline : error === 'notFound' ? c.placeNotFound : c.searchDown}</Text>}
     </View>
   );
 }
