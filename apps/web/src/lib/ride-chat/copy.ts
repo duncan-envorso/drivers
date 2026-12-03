@@ -181,6 +181,39 @@ const en = {
   shareWaiting: (code: string) =>
     `We’re waiting for others to join your ride, then we’ll find a driver. Friends can send *JOIN ${code}* to join.`,
 
+  // Cars filling at a hotspot
+  fillLine: (place: string, most: string) => `🚕 A car is filling up at ${place}. Wait for others and pay at most *${most}*.`,
+  aloneExtra: (extra: string) => `Riding alone now costs ${extra} more while a car is filling here.`,
+  fillAsk: (p: { most: string; place: string; left: string; time: string }) =>
+    [
+      `*Wait for others and pay at most ${p.most}?*`,
+      '',
+      `A car is filling up at ${p.place}. ${p.left}. It leaves when full or by ${p.time}. Your price only goes down as seats fill.`,
+    ].join('\n'),
+  seatsLeft: (left: number, seats: number) => `${left} of ${seats} seats left`,
+  fillWait: (most: string) => `Wait · max ${most}`,
+  fillAlone: (fare: string) => `Ride alone · ${fare}`,
+  fillBooked: (p: { place: string; most: string; time: string | null; name: string; car: string | null; plate: string }) =>
+    [
+      `*Slot booked at ${p.place}.* You pay at most ${p.most}, less as seats fill.`,
+      '',
+      `Your driver is ${p.name}${p.car ? `, ${p.car}` : ''}${p.plate ? ` · *${p.plate}*` : ''}.`,
+      p.time ? `The car leaves when it’s full or by ${p.time}. We’ll message you when it’s leaving.` : null,
+    ]
+      .filter((l) => l !== null)
+      .join('\n'),
+  fillWaiting: (place: string, time: string | null) =>
+    `You have a slot in a car filling up at ${place}.${time ? ` It leaves when full or by ${time}.` : ''} We’ll message you when it’s leaving.`,
+  fillLeaving: 'Your car is leaving. Go to it now.',
+  fillGone: 'That car has just left or filled up. Here’s the price now.',
+  ridesAsk: 'To see cars filling up near you, tap *Send location*, or type where you are.',
+  ridesList: (place: string) => `Cars filling up near *${place}*. Choose one, then tell us where you’re going.`,
+  ridesRow: (left: string, time: string, away: string) => `${left} · by ${time} · ${away}`,
+  ridesOwn: 'Book my own ride',
+  ridesOwnDetail: 'Ride alone or share',
+  noRides: 'No cars are filling up near there right now.',
+  slotPicked: (place: string) => `Car at *${place}*.`,
+
   // Sign-in codes
   codeDidntWork: 'That code didn’t work. It may have expired. Get a new one in the Hamba app and send it again.',
 };
@@ -351,6 +384,38 @@ const af: ChatCopy = {
   shareWaiting: (code) =>
     `Ons wag vir ander om by jou rit aan te sluit, dan kry ons ʼn driver. Vriende kan *SAAM ${code}* stuur om by te kom.`,
 
+  fillLine: (place, most) => `🚕 ʼn Kar raak vol by ${place}. Wag vir ander en betaal hoogstens *${most}*.`,
+  aloneExtra: (extra) => `Om nou alleen te ry kos ${extra} meer terwyl ʼn kar hier vol raak.`,
+  fillAsk: (p) =>
+    [
+      `*Wag vir ander en betaal hoogstens ${p.most}?*`,
+      '',
+      `ʼn Kar raak vol by ${p.place}. ${p.left}. Dit ry as dit vol is of teen ${p.time}. Jou prys kan net afgaan soos plekke vol raak.`,
+    ].join('\n'),
+  seatsLeft: (left, seats) => `${left} van ${seats} plekke oop`,
+  fillWait: (most) => `Wag · max ${most}`,
+  fillAlone: (fare) => `Ry alleen · ${fare}`,
+  fillBooked: (p) =>
+    [
+      `*Plek bespreek by ${p.place}.* Jy betaal hoogstens ${p.most}, minder soos plekke vol raak.`,
+      '',
+      `Jou driver is ${p.name}${p.car ? `, ${p.car}` : ''}${p.plate ? ` · *${p.plate}*` : ''}.`,
+      p.time ? `Die kar ry as dit vol is of teen ${p.time}. Ons laat weet jou as dit ry.` : null,
+    ]
+      .filter((l) => l !== null)
+      .join('\n'),
+  fillWaiting: (place, time) =>
+    `Jy het ʼn plek in ʼn kar wat by ${place} vol raak.${time ? ` Dit ry as dit vol is of teen ${time}.` : ''} Ons laat weet jou as dit ry.`,
+  fillLeaving: 'Jou kar ry nou. Gaan nou soontoe.',
+  fillGone: 'Daai kar het net gery of is vol. Hier is die prys nou.',
+  ridesAsk: 'Om karre te sien wat naby jou vol raak, tik *Send location*, of tik waar jy is.',
+  ridesList: (place) => `Karre wat naby *${place}* vol raak. Kies een, sê dan waar jy heen gaan.`,
+  ridesRow: (left, time, away) => `${left} · teen ${time} · ${away}`,
+  ridesOwn: 'Bespreek my eie rit',
+  ridesOwnDetail: 'Ry alleen of deel',
+  noRides: 'Geen karre raak nou naby daar vol nie.',
+  slotPicked: (place) => `Kar by *${place}*.`,
+
   codeDidntWork:
     'Daai kode het nie gewerk nie. Dit het dalk verval. Kry ʼn nuwe een in die Hamba-app en stuur dit weer.',
 };
@@ -368,6 +433,9 @@ export function joinCode(word: string): string | null {
   const m = /^(?:join|saam|sluit aan)\s*(\d{4})$/.exec(word);
   return m ? m[1]! : null;
 }
+
+/** "RIDES" or "RITTE": cars filling up near the rider. */
+export const RIDES_WORDS = new Set(['rides', 'ritte', 'taxi', 'taxis']);
 
 /** Words that stop a booking, or cancel a booked ride, in any step. */
 export const CANCEL_WORDS = new Set(['cancel', 'stop', 'kanselleer', 'quit', 'exit', 'end', 'los', 'los dit']);

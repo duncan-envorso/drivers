@@ -88,8 +88,11 @@ export interface Trip {
 // mirrored in pricing.ts.
 // ---------------------------------------------------------------------------
 
-/** group: friends join with a code. open: strangers going the same way are matched. */
-export type ShareKind = 'group' | 'open';
+/**
+ * group: friends join with a code. open: strangers going the same way are
+ * matched. fill: a driver at a hotspot fills their car and riders book slots.
+ */
+export type ShareKind = 'group' | 'open' | 'fill';
 /** How a rider books a shared ride: start a group, share with strangers, or join with a code. */
 export type ShareMode = 'group' | 'open' | 'join';
 export type SharedRideStatus = 'gathering' | 'dispatching' | 'matched' | 'closed';
@@ -104,6 +107,20 @@ export interface SharedRider {
   passengers: number;
   /** Rider view: this is you. */
   me?: boolean;
+}
+
+/** A filling car as a booked rider sees it: the car, the driver, when it leaves. */
+export interface RiderFill {
+  hotspot: string;
+  seats: number;
+  /** When it leaves if it isn't full first. */
+  leave_by: string | null;
+  /** Set once the car has left. */
+  left_at: string | null;
+  driver?: {
+    first_name: string;
+    vehicle: { make: string; model: string; colour: string | null; registration: string } | null;
+  } | null;
 }
 
 /** A shared ride as a rider sees it: who else is in it, first names only. */
@@ -123,6 +140,8 @@ export interface RiderShare {
   max_seats: number;
   seats_left: number;
   riders: SharedRider[];
+  /** Only on a filling car. */
+  fill?: RiderFill;
 }
 
 /** One rider's drop-off, as the driver sees it. */
@@ -148,6 +167,8 @@ export interface DriverShare {
   kind: ShareKind;
   total_cents: number;
   riders: DriverShareStop[];
+  /** Only on a filling car. */
+  fill?: Omit<RiderFill, 'driver'>;
 }
 
 export const isDriverShare = (s: Trip['shared']): s is DriverShare => !!s && 'total_cents' in s;
@@ -156,9 +177,72 @@ export const isRiderShare = (s: Trip['shared']): s is RiderShare => !!s && 'code
 /** Why a rider can't share: nobody to share with yet, sharing is off, no room, or their stop is too far off the route. */
 export type ShareUnavailable = 'none' | 'off' | 'full' | 'too_far' | 'already_in';
 
+// ---------------------------------------------------------------------------
+// Filling rides: a driver at a hotspot fills their car. The rules are in the
+// fill_rides migration.
+// ---------------------------------------------------------------------------
+
+/** Riders see a filling car this far from their pickup at most (and inside its hotspot). */
+export const FILL_WALK_METRES = 1000;
+/** The most slots a driver can open. */
+export const FILL_MAX_SEATS = 7;
+
+/** A car filling near the rider, before they've said where they're going: no price, no names. */
+export interface FillNearby {
+  ride_id: string;
+  hotspot: string;
+  seats: number;
+  seats_left: number;
+  /** When it would leave if the rider booked now and nobody else did. */
+  leave_by: string;
+  /** How far the car is, to the nearest 50 m. */
+  away_m: number;
+}
+
+/** A slot in a filling car for this rider's drop-off, with their share. */
+export interface FillOffer extends FillNearby {
+  fare_cents: number;
+  /** What riding alone from the car would cost. */
+  solo_cents: number;
+  distance_m: number;
+}
+
+/** The car a driver is filling, as driver_current() returns it. */
+export interface DriverFill {
+  ride_id: string;
+  hotspot: string;
+  seats: number;
+  seats_used: number;
+  /** Null until the first booking. */
+  leave_by: string | null;
+  /** When an empty car stops filling. */
+  fill_until: string;
+  total_cents: number;
+  riders: { first_name: string; passengers: number; fare_cents: number; needs_card: boolean; to_zone: string }[];
+}
+
+/** The hotspot a free driver is parked in, so the app can offer "Fill my car". */
+export interface DriverHotspot {
+  name: string;
+  max_seats: number;
+  default_seats: number;
+}
+
+/** "Leaves when full or by 13:20" needs the clock time in Cape Town. */
+export function clockTime(iso: string): string {
+  return new Date(iso).toLocaleTimeString('en-ZA', {
+    timeZone: 'Africa/Johannesburg',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+}
+
 /** quote_shared_ride(): the solo price and, when there is one, a ride to share. */
 export interface SharedQuote {
   solo: FareQuote;
+  /** A car filling at this pickup the rider can book a slot in. */
+  fill?: FillOffer | null;
   /** How long a new open ride waits for others before it goes solo. */
   wait_seconds: number;
   max_seats: number;
@@ -214,6 +298,10 @@ export interface Offer {
 export interface DriverCurrent {
   offer: Offer | null;
   trip: Trip | null;
+  /** The car the driver is filling at a hotspot. */
+  fill?: DriverFill | null;
+  /** The hotspot a free driver is parked in. */
+  hotspot?: DriverHotspot | null;
   /** Set when the driver answered an offer that had already gone. */
   offer_gone?: boolean;
 }
@@ -236,6 +324,10 @@ export interface FareQuote {
   return_cents?: number;
   /** Set when the pickup is at a hotspot right now and it made the trip cheaper. */
   hotspot?: QuoteHotspot;
+  /** The extra for riding alone now while a car fills at the pickup, included in fare_cents. */
+  alone_extra_cents?: number;
+  /** quote_fare() only: a car filling at this pickup the rider can book a slot in. */
+  fill?: FillOffer;
 }
 
 /** R40, or R42.50 when there are cents. */
@@ -365,4 +457,12 @@ export const TRIP_ERROR_MESSAGES: Record<string, string> = {
   share_full: 'That shared ride is full.',
   share_off: 'Shared rides are switched off right now. You can still ride alone.',
   share_code: 'No ride is waiting with that code. Check the 4 numbers with your friend.',
+  fill_off: 'Filling your car is switched off right now.',
+  fill_busy: 'Finish your trip first.',
+  fill_location: "We can't see where you are. Check your location is on.",
+  fill_not_hotspot: 'You can fill your car only at a hotspot while it’s on.',
+  fill_seats: 'Choose how many seats you have free.',
+  fill_gone: 'You’re not filling your car any more.',
+  fill_empty: 'Nobody has booked yet. Stop filling instead.',
+  fill_booked: 'Riders have booked. Tap Leave now to take them.',
 };

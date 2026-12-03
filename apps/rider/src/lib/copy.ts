@@ -216,6 +216,26 @@ const en = {
   you: 'you',
   and: 'and',
   leaveRide: 'Leave · no charge',
+  // Cars filling at a hotspot
+  fillingNear: 'Rides filling up near you',
+  fillingAt: (place: string) => `Ride filling up at ${place}`,
+  seatsLeft: (left: number, seats: number) => `${left} of ${seats} seats left`,
+  leavesBy: (time: string) => `Leaves when full or by ${time}`,
+  away: (distance: string) => `${distance} away`,
+  bookSlot: 'Book slot',
+  fillHere: (place: string, most: string) => `A car is filling up at ${place}. Wait for others and pay at most ${most}.`,
+  fillAsk: (most: string) => `Wait for others and pay at most ${most}?`,
+  fillAskBody: (place: string, left: string, leaves: string) =>
+    `A car is filling up at ${place}. ${left}. ${leaves}. Your price only goes down as seats fill.`,
+  fillWait: (most: string) => `Wait · at most ${most}`,
+  fillAlone: (fare: string) => `Ride alone now · ${fare}`,
+  fillAloneExtra: (extra: string) => `Riding alone now costs ${extra} more while a car is filling here.`,
+  fillWaiting: 'Waiting for the car to fill',
+  fillBooked: (used: number, seats: number) => `${used} of ${seats} seats booked`,
+  fillLeavesIn: (time: string, left: string) => `Leaves when full or by ${time} · ${left}`,
+  fillGoToCar: (place: string) => `The car is parked at ${place}. Be ready to walk to it when it leaves.`,
+  fillAtMost: (most: string) => `At most ${most}. It drops as seats fill.`,
+  fillLeaving: 'Your car is leaving. Go to it now.',
 };
 
 export type Copy = typeof en;
@@ -421,6 +441,25 @@ const af: Copy = {
   you: 'jy',
   and: 'en',
   leaveRide: 'Klim uit · gratis',
+  fillingNear: 'Ritte wat naby jou vol raak',
+  fillingAt: (place) => `Rit raak vol by ${place}`,
+  seatsLeft: (left, seats) => `${left} van ${seats} sitplekke oop`,
+  leavesBy: (time) => `Ry as dit vol is of teen ${time}`,
+  away: (distance) => `${distance} weg`,
+  bookSlot: 'Bespreek plek',
+  fillHere: (place, most) => `ʼn Kar raak vol by ${place}. Wag vir ander en betaal hoogstens ${most}.`,
+  fillAsk: (most) => `Wag vir ander en betaal hoogstens ${most}?`,
+  fillAskBody: (place, left, leaves) =>
+    `ʼn Kar raak vol by ${place}. ${left}. ${leaves}. Jou prys kan net afgaan soos plekke vol raak.`,
+  fillWait: (most) => `Wag · hoogstens ${most}`,
+  fillAlone: (fare) => `Ry nou alleen · ${fare}`,
+  fillAloneExtra: (extra) => `Om nou alleen te ry kos ${extra} meer terwyl ʼn kar hier vol raak.`,
+  fillWaiting: 'Wag vir die kar om vol te raak',
+  fillBooked: (used, seats) => `${used} van ${seats} plekke bespreek`,
+  fillLeavesIn: (time, left) => `Ry as dit vol is of teen ${time} · ${left}`,
+  fillGoToCar: (place) => `Die kar staan by ${place}. Wees reg om soontoe te loop as dit ry.`,
+  fillAtMost: (most) => `Hoogstens ${most}. Dit gaan af soos plekke vol raak.`,
+  fillLeaving: 'Jou kar ry nou. Gaan nou soontoe.',
 };
 
 const COPY: Record<Lang, Copy> = { en, af };

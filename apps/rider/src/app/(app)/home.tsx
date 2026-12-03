@@ -1,5 +1,6 @@
 import {
   MAX_PASSENGERS,
+  clockTime,
   formatDistance,
   formatRand,
   inShapes,
@@ -9,6 +10,7 @@ import {
   roadDistanceMetres,
   savingPercent,
   type FareQuote,
+  type FillNearby,
   type LatLng,
   type PickupArea,
   type Place,
@@ -56,7 +58,9 @@ import { supabase } from '@/lib/supabase';
 import {
   TripError,
   activeAreaNames,
+  bookFillSlot,
   currentTrip,
+  fillRidesNear,
   loadPickupArea,
   loadName,
   quoteSharedRide,
@@ -138,6 +142,9 @@ export default function Home() {
   const [locationError, setLocationError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Cars filling at a hotspot near the pickup, and the "wait and pay less?" question.
+  const [nearby, setNearby] = useState<FillNearby[]>([]);
+  const [fillAsk, setFillAsk] = useState(false);
 
   // An open trip takes the rider straight to it, e.g. after a restart.
   useFocusEffect(
@@ -226,6 +233,23 @@ export default function Home() {
       stale = true;
     };
   }, [pickup, dropoff, roadM, passengers, invite, requote]);
+
+  // Cars filling near the pickup, checked again every half minute while home is open.
+  useEffect(() => {
+    setNearby([]);
+    if (!pickup || invite || confirming) return;
+    let stale = false;
+    const load = () =>
+      fillRidesNear(pickup)
+        .then((rides) => !stale && setNearby(rides))
+        .catch(() => {});
+    load();
+    const id = setInterval(load, 30_000);
+    return () => {
+      stale = true;
+      clearInterval(id);
+    };
+  }, [pickup, invite, confirming]);
 
   /** Joins a friend's ride: their pickup, then where this rider is going. */
   function startJoining(ride: SharedRideInvite) {
@@ -381,9 +405,16 @@ export default function Home() {
       : { mode: 'open', fareCents: solo, rideId: null };
   })();
   const joinBlocked = !!invite && !!sharing && !sharing.share;
+  // A car filling at this pickup: asked about after Request, when riding alone.
+  const fill = !invite ? (sharing?.fill ?? null) : null;
 
-  async function book() {
+  async function book(choice?: 'wait' | 'alone') {
     if (!pickup || !dropoff || !quote || joinBlocked) return;
+    if (!choice && fill && plan.mode === 'solo') {
+      setFillAsk(true);
+      return;
+    }
+    setFillAsk(false);
     setBusy(true);
     setError(null);
     try {
@@ -405,9 +436,18 @@ export default function Home() {
         passengers,
       };
       const trip =
-        plan.mode === 'solo'
-          ? await requestTrip({ ...base, quotedFareCents: plan.fareCents })
-          : await requestSharedTrip({ ...base, quotedFareCents: plan.fareCents, mode: plan.mode, rideId: plan.rideId });
+        choice === 'wait' && fill
+          ? await bookFillSlot({
+              rideId: fill.ride_id,
+              dropoff,
+              dropoffNote,
+              needsCard,
+              passengers,
+              quotedFareCents: fill.fare_cents,
+            })
+          : plan.mode === 'solo'
+            ? await requestTrip({ ...base, quotedFareCents: plan.fareCents })
+            : await requestSharedTrip({ ...base, quotedFareCents: plan.fareCents, mode: plan.mode, rideId: plan.rideId });
       setInvite(null);
       router.replace({ pathname: '/trip/[id]', params: { id: trip.id } });
     } catch (e) {
@@ -511,6 +551,14 @@ export default function Home() {
                   {quote.passengers > 1 ? ` ${c.forPeople(quote.passengers)}` : ''}
                   {quote.return_cents && !cheaper ? ` ${c.driveBack(formatRand(quote.return_cents))}` : ''}
                 </Body>
+                {fill && plan.mode === 'solo' && (
+                  <Notice tone="highlight" icon="people" border>
+                    <Body bold>{c.fillHere(fill.hotspot, formatRand(fill.fare_cents))}</Body>
+                    {quote.alone_extra_cents ? (
+                      <Body size={14}>{c.fillAloneExtra(formatRand(quote.alone_extra_cents))}</Body>
+                    ) : null}
+                  </Notice>
+                )}
               </>
             ) : quoteError ? (
               <>
@@ -602,12 +650,26 @@ export default function Home() {
             <Button
               title={invite ? c.joinRide : c.requestRide}
               right={fare ? `${fare} · ${needsCard ? c.cardLower : c.cashLower}` : undefined}
-              onPress={book}
+              onPress={() => book()}
               loading={busy}
               disabled={!quote || joinBlocked}
             />
           </View>
         </KeyboardAvoidingView>
+        {fill && (
+          <Sheet open={fillAsk} onClose={() => setFillAsk(false)} closeLabel={c.close}>
+            <Heading size={22}>{c.fillAsk(formatRand(fill.fare_cents))}</Heading>
+            <Body color={colors.ink2}>
+              {c.fillAskBody(
+                fill.hotspot,
+                c.seatsLeft(fill.seats_left, fill.seats),
+                c.leavesBy(clockTime(fill.leave_by)),
+              )}
+            </Body>
+            <Button title={c.fillWait(formatRand(fill.fare_cents))} variant="dark" onPress={() => book('wait')} loading={busy} />
+            <Button title={c.fillAlone(fare ?? '')} variant="outline" onPress={() => book('alone')} disabled={busy} />
+          </Sheet>
+        )}
       </Screen>
     );
   }
@@ -704,6 +766,32 @@ export default function Home() {
               </Body>
               <Icon name="chevron" size={22} color={colors.stone} />
             </Pressable>
+          )}
+
+          {!searching && nearby.length > 0 && (
+            <View style={{ gap: 8 }}>
+              <Heading size={16}>{c.fillingNear}</Heading>
+              {nearby.map((r) => (
+                <Card key={r.ride_id} tint={colors.sand} style={{ gap: 6 }}>
+                  <View style={styles.inline}>
+                    <Icon name="people" size={22} />
+                    <Heading size={18} style={{ flex: 1 }}>
+                      {c.fillingAt(r.hotspot)}
+                    </Heading>
+                  </View>
+                  <Body bold>{c.seatsLeft(r.seats_left, r.seats)}</Body>
+                  <Body color={colors.ink2}>
+                    {c.leavesBy(clockTime(r.leave_by))} · {c.away(formatDistance(r.away_m))}
+                  </Body>
+                  <Button
+                    title={c.bookSlot}
+                    variant="dark"
+                    size="medium"
+                    onPress={() => openSearch('dropoff')}
+                  />
+                </Card>
+              ))}
+            </View>
           )}
 
           {locationError && (

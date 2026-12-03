@@ -2,7 +2,7 @@
  * What the rider is told about a booked trip on WhatsApp: when they ask (Hi
  * or My trips) and when its status changes. Pure, so it can be tested.
  */
-import { etaMinutes, formatRand, isRiderShare, type Lang, type Trip, type TripStatus } from '@drivers/shared';
+import { clockTime, etaMinutes, formatRand, isRiderShare, type Lang, type Trip, type TripStatus } from '@drivers/shared';
 import { CHAT_COPY, type ChatCopy } from './copy';
 import type { Outgoing } from './messages';
 
@@ -30,11 +30,16 @@ export function payMethod(trip: Trip, t: ChatCopy): string {
 export function activeTripMessage(trip: Trip, lang: Lang, trackingUrl: string, version: number | null): Outgoing | null {
   const t = CHAT_COPY[lang];
   const { name, car, plate } = driverBits(trip, t);
+  const fill = isRiderShare(trip.shared) ? trip.shared.fill : undefined;
   switch (trip.status) {
     case 'searching':
       return {
         kind: 'buttons',
-        body: isRiderShare(trip.shared) && trip.shared.status === 'gathering' ? t.shareWaiting(trip.shared.code) : t.stillFinding,
+        body: fill
+          ? t.fillWaiting(fill.hotspot, fill.leave_by ? clockTime(fill.leave_by) : null)
+          : isRiderShare(trip.shared) && trip.shared.status === 'gathering'
+            ? t.shareWaiting(trip.shared.code)
+            : t.stillFinding,
         buttons: [{ id: replyId('cancel_trip', version, trip.id), title: t.cancelRide }],
       };
     case 'accepted': {
@@ -49,7 +54,14 @@ export function activeTripMessage(trip: Trip, lang: Lang, trackingUrl: string, v
       };
     }
     case 'arrived':
-      return { kind: 'link', body: t.isOutside(name, plate), label: t.trackRide, url: trackingUrl, footer: t.cancelHint };
+      return {
+        kind: 'link',
+        // A filling car is already there: it's leaving, so the rider should go to it.
+        body: fill ? `*${t.fillLeaving}*\n${t.isOutside(name, plate)}` : t.isOutside(name, plate),
+        label: t.trackRide,
+        url: trackingUrl,
+        footer: t.cancelHint,
+      };
     case 'in_progress':
       return {
         kind: 'link',

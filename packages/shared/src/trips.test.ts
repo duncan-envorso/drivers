@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  clockTime,
   distanceMetres,
   etaMinutes,
   formatDistance,
@@ -60,5 +61,12 @@ describe('location sharing', () => {
     expect(perTrip).toBeLessThan(200);
     // 50 drivers doing 7 trips a day for 30 days
     expect(perTrip * 50 * 7 * 30).toBeLessThan(2_000_000);
+  });
+});
+
+describe('clockTime', () => {
+  it('gives the 24-hour time in Cape Town', () => {
+    expect(clockTime('2026-12-05T11:20:00Z')).toBe('13:20');
+    expect(clockTime('2026-12-05T22:05:00Z')).toBe('00:05');
   });
 });

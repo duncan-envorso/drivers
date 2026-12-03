@@ -193,6 +193,21 @@ const en = {
     file_type: 'Use a photo (JPG or PNG) or a PDF.',
     file_size: 'That file is over 10 MB. Try a smaller photo.',
   } as Record<string, string>,
+  // Filling your car at a hotspot
+  atHotspot: (place: string) => `You’re at ${place}`,
+  fillBody: 'Fill your car here: riders nearby book a seat at a shared price. You leave when it’s full, or 15 minutes after the first booking.',
+  seatsToFill: 'Seats to fill',
+  fewerSeats: 'One seat fewer',
+  moreSeats: 'One seat more',
+  fillMyCar: 'Fill my car',
+  fillingAt: (place: string) => `Filling at ${place}`,
+  seatsBooked: (used: number, seats: number) => `${used} of ${seats} seats booked`,
+  leavesAt: (time: string) => `You leave when full or at ${time}`,
+  nobodyYet: (time: string) => `Nobody yet. Filling stops at ${time} if nobody books.`,
+  noOffersWhileFilling: 'You won’t get other requests while you fill.',
+  fillTotal: (total: string) => `${total} so far`,
+  leaveNow: 'Leave now',
+  stopFilling: 'Stop filling',
 };
 
 export type Copy = typeof en;
@@ -376,6 +391,20 @@ const af: Copy = {
     file_type: 'Gebruik ʼn foto (JPG of PNG) of ʼn PDF.',
     file_size: 'Dié lêer is oor 10 MB. Probeer ʼn kleiner foto.',
   },
+  atHotspot: (place) => `Jy’s by ${place}`,
+  fillBody: 'Maak jou kar hier vol: ryers naby bespreek ʼn plek teen ʼn gedeelde prys. Jy ry as dit vol is, of 15 minute na die eerste bespreking.',
+  seatsToFill: 'Plekke om vol te maak',
+  fewerSeats: 'Een plek minder',
+  moreSeats: 'Een plek meer',
+  fillMyCar: 'Maak my kar vol',
+  fillingAt: (place) => `Maak vol by ${place}`,
+  seatsBooked: (used, seats) => `${used} van ${seats} plekke bespreek`,
+  leavesAt: (time) => `Jy ry as dit vol is of om ${time}`,
+  nobodyYet: (time) => `Nog niemand nie. Dit hou op om ${time} as niemand bespreek nie.`,
+  noOffersWhileFilling: 'Jy kry nie ander ritte terwyl jy vol maak nie.',
+  fillTotal: (total) => `${total} tot dusver`,
+  leaveNow: 'Ry nou',
+  stopFilling: 'Hou op',
 };
 
 const COPY: Record<Lang, Copy> = { en, af };

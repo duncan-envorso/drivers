@@ -4,6 +4,7 @@ import {
   pickupArea,
   type DriverPosition,
   type FareQuote,
+  type FillNearby,
   type LatLng,
   type PickupArea,
   type SharedQuote,
@@ -154,6 +155,38 @@ export async function requestSharedTrip(input: {
     p_passengers: input.passengers,
     p_mode: input.mode,
     p_ride_id: input.rideId,
+  });
+  if (error) fail(error);
+  return data as Trip;
+}
+
+/** Cars filling at a hotspot near this pickup: where, seats and time only. */
+export async function fillRidesNear(at: LatLng): Promise<FillNearby[]> {
+  const { data, error } = await supabase.rpc('fill_rides_near', { p_lat: at.lat, p_lng: at.lng });
+  if (error) fail(error);
+  return (data as FillNearby[] | null) ?? [];
+}
+
+/**
+ * Books a slot in a filling car. The pickup is the car's; quotedFareCents is
+ * the most the rider agreed to pay.
+ */
+export async function bookFillSlot(input: {
+  rideId: string;
+  dropoff: LatLng;
+  dropoffNote: string;
+  needsCard: boolean;
+  passengers: number;
+  quotedFareCents: number;
+}): Promise<Trip> {
+  const { data, error } = await supabase.rpc('book_fill_slot', {
+    p_ride_id: input.rideId,
+    p_dropoff_lat: input.dropoff.lat,
+    p_dropoff_lng: input.dropoff.lng,
+    p_dropoff_note: input.dropoffNote,
+    p_needs_card: input.needsCard,
+    p_quoted_fare_cents: input.quotedFareCents,
+    p_passengers: input.passengers,
   });
   if (error) fail(error);
   return data as Trip;

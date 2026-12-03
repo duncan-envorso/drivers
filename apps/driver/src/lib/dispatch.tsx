@@ -54,6 +54,12 @@ interface DispatchState {
   /** Moves the current trip on, or one rider's trip on a shared ride. */
   advance: (to: TripStatus, paidBy?: PaymentMethod, tripId?: string) => Promise<void>;
   cancel: (reason?: string, tripId?: string) => Promise<void>;
+  /** Opens seats in the car where the driver is parked, at a hotspot. */
+  startFill: (seats: number) => Promise<void>;
+  /** Leave now with whoever booked. */
+  leaveNow: () => Promise<void>;
+  /** Stop filling an empty car. */
+  stopFill: () => Promise<void>;
   /** The home screen tells the provider whether the driver is online. */
   setOnline: (online: boolean) => void;
 }
@@ -192,6 +198,8 @@ export function DispatchProvider({ children }: { children: ReactNode }) {
         .channel(`driver:${userId}`, { config: { private: true } })
         .on('broadcast', { event: 'offer' }, () => refresh())
         .on('broadcast', { event: 'offer_closed' }, () => refresh())
+        // A rider booked a seat in the car being filled, or left, or it left.
+        .on('broadcast', { event: 'fill' }, () => refresh())
         .subscribe((status) => setLive(status === 'SUBSCRIBED'));
     })();
     refresh();
@@ -285,9 +293,21 @@ export function DispatchProvider({ children }: { children: ReactNode }) {
     [tripId, refresh],
   );
 
+  const fillAction = useCallback(
+    async (fn: 'start_fill' | 'fill_leave_now' | 'stop_fill', args: Record<string, unknown> = {}) => {
+      const { data, error } = await supabase.rpc(fn, args);
+      if (error) fail(error);
+      apply(data as DriverCurrent);
+    },
+    [apply],
+  );
+  const startFill = useCallback((seats: number) => fillAction('start_fill', { p_seats: seats }), [fillAction]);
+  const leaveNow = useCallback(() => fillAction('fill_leave_now'), [fillAction]);
+  const stopFill = useCallback(() => fillAction('stop_fill'), [fillAction]);
+
   const value = useMemo<DispatchState>(
-    () => ({ current, locationError, live, refresh, respond, advance, cancel, setOnline }),
-    [current, locationError, live, refresh, respond, advance, cancel],
+    () => ({ current, locationError, live, refresh, respond, advance, cancel, startFill, leaveNow, stopFill, setOnline }),
+    [current, locationError, live, refresh, respond, advance, cancel, startFill, leaveNow, stopFill],
   );
 
   return (
