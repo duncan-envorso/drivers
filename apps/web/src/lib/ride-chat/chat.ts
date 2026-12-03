@@ -27,6 +27,7 @@ import {
   savingPercent,
   isRiderShare,
   type FareQuote,
+  type QuoteHotspot,
   type SharedQuote,
   type SharedRideInvite,
   type ShareMode,
@@ -69,6 +70,8 @@ export interface ChatData {
     road_m: number | null;
     /** The charge for the driver's empty drive back, included in fare_cents. */
     return_cents?: number;
+    /** The hotspot that made it cheaper, already taken off fare_cents. */
+    hotspot?: QuoteHotspot;
   };
   /** The last search's results, for the list the rider picks from. */
   results?: PlaceSuggestion[];
@@ -311,6 +314,7 @@ export async function handleMessage(
       body: [
         prefix,
         body,
+        q.hotspot ? t().hotspotPrice(formatRand(q.hotspot.off_cents), q.hotspot.name) : null,
         q.return_cents ? t().driveBack(formatRand(q.return_cents)) : null,
         q.distance_source === 'estimate' ? t().estimate : null,
       ]
@@ -329,6 +333,7 @@ export async function handleMessage(
       time_band: q.time_band,
       road_m: roadM,
       return_cents: q.return_cents || undefined,
+      hotspot: q.hotspot || undefined,
     };
   };
 

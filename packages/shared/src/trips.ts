@@ -4,6 +4,8 @@
  * ride_booking migration.
  */
 
+import type { QuoteHotspot } from './hotspots';
+
 export type TripStatus =
   | 'searching'
   | 'accepted'
@@ -232,6 +234,8 @@ export interface FareQuote {
   outside_area?: boolean;
   /** The charge for the driver's empty drive back, included in fare_cents. */
   return_cents?: number;
+  /** Set when the pickup is at a hotspot right now and it made the trip cheaper. */
+  hotspot?: QuoteHotspot;
 }
 
 /** R40, or R42.50 when there are cents. */
