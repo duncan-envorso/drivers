@@ -89,13 +89,13 @@ select test.eq((select q -> 'fill' ->> 'hotspot' from q_a), 'The Rank', 'the pri
 -- Alone from the car's spot: R15 base (a quarter off) + 7.5 km (the straight
 -- line × the road factor) × R6 = R60.
 select test.eq((select (q -> 'fill' ->> 'solo_cents')::int from q_a), 6000, 'the solo price from the car');
-select test.eq((select (q -> 'fill' ->> 'fare_cents')::int from q_a), 6000, 'the first slot costs no more than riding alone');
+select test.eq((select (q -> 'fill' ->> 'fare_cents')::int from q_a), 4800, 'waiting costs at most 80% of riding alone, from the first slot');
 select test.eq((select q -> 'fill' ->> 'leave_by' is not null from q_a), true, 'and says when it would leave');
 
 select test.fails($$select public.book_fill_slot((select (q -> 'fill' ->> 'ride_id')::uuid from q_a), -30.5, 19.56, null, false, 4000, 1)$$,
-                  'share is now R60', 'a slot is booked at the price shown');
+                  'share is now R48', 'a slot is booked at the price shown');
 create temp table anele as
-select (public.book_fill_slot((select (q -> 'fill' ->> 'ride_id')::uuid from q_a), -30.5, 19.56, 'Home', false, 6000, 1)
+select (public.book_fill_slot((select (q -> 'fill' ->> 'ride_id')::uuid from q_a), -30.5, 19.56, 'Home', false, 4800, 1)
         ->> 'id')::uuid as id;
 grant select on anele to authenticated;
 create temp table anele_trip as select public.get_trip((select id from anele)) as t;
@@ -151,7 +151,7 @@ grant select on bongi to authenticated;
 select test.eq(public.get_trip((select id from bongi)) ->> 'status', 'arrived', 'a full car leaves at once');
 select test.as_user('f7000000-0000-0000-0000-00000000000a');
 select test.eq(public.get_trip((select id from anele)) ->> 'status', 'arrived', 'with everyone in it');
-select test.eq((public.get_trip((select id from anele)) ->> 'fare_cents')::int < 6000, true,
+select test.eq((public.get_trip((select id from anele)) ->> 'fare_cents')::int < 4800, true,
                'and the first rider''s price dropped');
 select test.eq(public.get_trip((select id from anele)) -> 'driver' ->> 'first_name', 'Rank', 'the rider''s driver is set');
 select test.as_user('f8000000-0000-0000-0000-000000000001');
@@ -195,8 +195,8 @@ update public.shared_rides set first_booked_at = now() - interval '16 minutes'
 select public.fill_tick();
 select test.eq((select status::text from public.trips where id = (select id from chris)), 'arrived',
                '15 minutes after the first booking it leaves with whoever is in');
-select test.eq((select fare_cents from public.trips where id = (select id from chris)), 6000,
-               'a rider alone pays no more than riding alone');
+select test.eq((select fare_cents from public.trips where id = (select id from chris)), 4800,
+               'a rider who waited alone still pays 80% of riding alone');
 select test.as_user('f8000000-0000-0000-0000-000000000001');
 select public.advance_trip((select id from chris), 'in_progress');
 select public.advance_trip((select id from chris), 'completed', 'cash');
@@ -220,9 +220,9 @@ select test.eq(jsonb_array_length(public.wa_fill_rides_near('f7000000-0000-0000-
                'WhatsApp lists cars filling near a pin');
 create temp table wa_q as select public.wa_fill_offer('f7000000-0000-0000-0000-00000000000d',
   (select id from public.shared_rides where kind = 'fill' and left_at is null and status <> 'closed'), -30.5, 19.56, 1) as q;
-select test.eq((select (q ->> 'fare_cents')::int from wa_q), 6000, 'with the slot''s price');
+select test.eq((select (q ->> 'fare_cents')::int from wa_q), 4800, 'with the slot''s price');
 create temp table wa_trip as select public.wa_book_fill_slot('f7000000-0000-0000-0000-00000000000d',
-  (select (q ->> 'ride_id')::uuid from wa_q), -30.5, 19.56, 'Mall', false, 6000, 1) as t;
+  (select (q ->> 'ride_id')::uuid from wa_q), -30.5, 19.56, 'Mall', false, 4800, 1) as t;
 select test.eq((select booked_via from public.trips where id = (select (t ->> 'id')::uuid from wa_trip)), 'whatsapp',
                'and books a slot on WhatsApp');
 select test.as_user('f8000000-0000-0000-0000-000000000001');

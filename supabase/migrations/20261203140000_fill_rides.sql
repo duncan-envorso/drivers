@@ -15,10 +15,13 @@
 -- there. A car nobody books within fill_empty_minutes stops filling and the
 -- driver gets normal offers again. While filling, the driver gets no offers.
 --
--- Prices are the shared split (shared_rides migration) on the hotspot's
--- discounted base, with its 80% cap: a slot is only offered if every rider
--- stays under it, and a rider's price only ever goes down. A rider who won't
--- wait can ride alone now at the solo price plus fill_alone_pct.
+-- A rider books at the ride-alone price as usual, and is then asked: wait
+-- for others and pay at most R X? X is share_cap_pct (80%) of riding alone,
+-- from the first slot, even if nobody else books. As others book, everyone's
+-- price follows the shared split (shared_rides migration) on the hotspot's
+-- discounted base, and only ever goes down. A slot is only offered if every
+-- rider stays under the cap. Riding alone next to a filling car can cost
+-- fill_alone_pct extra (0 to start with).
 --
 -- The rider's trip is 'searching' while the car fills, so the apps treat it
 -- as an active booking; the ride itself is 'matched' (its driver is known),
@@ -130,6 +133,14 @@ begin
 end;
 $$;
 
+-- The most a rider who waits in a filling car pays: share_cap_pct of riding
+-- alone, rounded down to the rand. They pay this even if nobody else books,
+-- and less as others do.
+create function public.fill_most(p_solo_cents integer) returns integer
+language sql stable security definer set search_path = '' as $$
+  select (floor(p_solo_cents * (select share_cap_pct from public.fare_settings) / 10000.0) * 100)::integer;
+$$;
+
 -- The best filling car for a rider at this pickup going to this drop-off:
 -- the nearest whose riders all stay under the cap with them in. Null when
 -- there's none. Prices use the straight-line distance from the car, since the
@@ -172,6 +183,8 @@ begin
     select bool_and(p.ok), min(p.share_cents) filter (where p.trip_id is null) into v_ok, v_share
       from public.share_ride_plan(v_ride, p_dropoff, v.distance_m, v.passengers, v.fare_cents) p;
     continue when not v_ok;
+    -- Waiting is worth it from the first slot: never more than the cap.
+    v_share := least(v_share, public.fill_most(v.fare_cents));
     return jsonb_build_object(
       'ride_id', v_ride.id,
       'hotspot', v_ride.pickup_note,
@@ -420,6 +433,7 @@ begin
     raise exception 'Your stop is too far off this ride''s route to share. Book your own ride.'
       using errcode = 'P0001', hint = 'share_too_far';
   end if;
+  v_share := least(v_share, public.fill_most(v.fare_cents));
   if p_quoted_fare_cents is not null and v_share > p_quoted_fare_cents then
     raise exception 'Your share is now R%. Check it and book again.', v_share / 100
       using errcode = 'P0001', hint = 'fare_changed';
@@ -1092,6 +1106,7 @@ $$;
 
 revoke all on function public.fill_setting(text) from public, anon, authenticated;
 revoke all on function public.fill_leave_by(public.shared_rides) from public, anon, authenticated;
+revoke all on function public.fill_most(integer) from public, anon, authenticated;
 revoke all on function public.fill_open(public.shared_rides) from public, anon, authenticated;
 revoke all on function public.fill_leave(uuid) from public, anon, authenticated;
 revoke all on function public.fill_check(uuid) from public, anon, authenticated;

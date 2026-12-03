@@ -47,6 +47,14 @@ const TRIP_ERRORS_AF: Record<string, string> = {
   share_full: 'Daai gedeelde rit is vol.',
   share_off: 'Gedeelde ritte is nou af. Jy kan nog alleen ry.',
   share_code: 'Geen rit wag met daai kode nie. Kyk weer na die 4 syfers by jou vriend.',
+  fill_off: 'Om jou kar vol te maak is nou af.',
+  fill_busy: 'Maak eers jou rit klaar.',
+  fill_location: 'Ons kan nie sien waar jy is nie. Maak seker jou ligging is aan.',
+  fill_not_hotspot: 'Jy kan jou kar net by ʼn hotspot vol maak terwyl dit aan is.',
+  fill_seats: 'Kies hoeveel sitplekke jy oop het.',
+  fill_gone: 'Jy maak nie meer jou kar vol nie.',
+  fill_empty: 'Niemand het nog bespreek nie. Hou eerder op.',
+  fill_booked: 'Ryers het bespreek. Tik Ry nou om hulle te vat.',
 };
 
 const COMPLIANCE_AF: Record<ComplianceStatus, string> = {
