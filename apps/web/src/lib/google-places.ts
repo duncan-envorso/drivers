@@ -5,6 +5,7 @@ import {
   parseGoogleAutocomplete,
   parseGoogleDetails,
   type LatLng,
+  type PickupArea,
   type PlaceSuggestion,
 } from '@drivers/shared';
 import { createServiceClient } from '@/lib/supabase/service';
@@ -42,13 +43,23 @@ export function cleanSession(value: string | null): string | null {
   return value && /^[A-Za-z0-9-]{8,64}$/.test(value) ? value : null;
 }
 
-export async function googleAutocomplete(q: string, near: LatLng | null, session: string): Promise<PlaceSuggestion[]> {
+/**
+ * Google's suggestions. With `within` (the pickup area), only places inside
+ * the box around our zones; Google gives no positions until one is picked,
+ * so a place in the box but outside a zone is caught when it's priced.
+ */
+export async function googleAutocomplete(
+  q: string,
+  near: LatLng | null,
+  session: string,
+  within?: PickupArea | null,
+): Promise<PlaceSuggestion[]> {
   const key = googleKey();
   if (!key || !(await takeQuota('autocomplete'))) return [];
   const res = await fetch(`${BASE}/places:autocomplete`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key },
-    body: JSON.stringify(googleAutocompleteBody(q, near, session)),
+    body: JSON.stringify(googleAutocompleteBody(q, near, session, within?.bbox)),
     signal: AbortSignal.timeout(5000),
   });
   if (!res.ok) throw new Error(`Google autocomplete answered ${res.status}: ${await res.text().catch(() => '')}`);

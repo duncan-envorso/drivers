@@ -10,6 +10,15 @@ vi.mock('@/lib/google-places', async () => ({
   cleanSession: (v: string | null) => (v && /^[A-Za-z0-9-]{8,64}$/.test(v) ? v : null),
 }));
 
+const area = vi.hoisted(() => ({ getPickupArea: vi.fn(async () => null as unknown) }));
+vi.mock('@/lib/pickup-area', async () => area);
+
+// Atlantis, roughly.
+const ATLANTIS = {
+  shapes: [{ type: 'MultiPolygon', coordinates: [[[[18.45, -33.6], [18.54, -33.6], [18.54, -33.53], [18.45, -33.53], [18.45, -33.6]]]] }],
+  bbox: [18.45, -33.6, 18.54, -33.53],
+};
+
 import { GET as details } from './details/route';
 import { GET } from './route';
 
@@ -37,6 +46,39 @@ afterEach(() => {
 });
 
 describe('GET /api/places', () => {
+  it('only suggests pickups inside our zones', async () => {
+    area.getPickupArea.mockResolvedValueOnce(ATLANTIS);
+    const both = {
+      features: [
+        ...photon('Shoprite Atlantis').features,
+        {
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [18.42, -33.92] },
+          properties: { osm_type: 'N', osm_id: 2, name: 'Shoprite Cape Town', city: 'Cape Town' },
+        },
+      ],
+    };
+    const fetch = vi.fn(async () => new Response(JSON.stringify(both)));
+    vi.stubGlobal('fetch', fetch);
+    google.googleKey.mockReturnValue('key');
+    google.googleAutocomplete.mockResolvedValue([fromGoogle]);
+    const res = await GET(new Request('http://x/api/places?q=5%20Shoprite&end=pickup', { headers: session }));
+    const body = await res.json();
+    expect(body.places.map((p: { name: string }) => p.name)).toEqual(['5 Loerie Ave', 'Shoprite Atlantis']);
+    const url = new URL(String((fetch.mock.calls[0] as unknown[])[0]));
+    expect(url.searchParams.get('bbox')).toBe('18.45,-33.6,18.54,-33.53');
+    expect(google.googleAutocomplete).toHaveBeenCalledWith('5 Shoprite', null, 'session-1234', ATLANTIS);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+  });
+
+  it('leaves drop-off search wide', async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify(photon('Canal Walk'))));
+    vi.stubGlobal('fetch', fetch);
+    await GET(new Request('http://x/api/places?q=canal%20walk&end=dropoff', { headers: session }));
+    expect(area.getPickupArea).not.toHaveBeenCalled();
+    expect(new URL(String((fetch.mock.calls[0] as unknown[])[0])).searchParams.get('bbox')).toBe('18.25,-34.4,19,-33.25');
+  });
+
   it('asks Photon near the rider and caches the answer', async () => {
     const fetch = vi.fn(async () => new Response(JSON.stringify(photon('Atlantis Mall'))));
     vi.stubGlobal('fetch', fetch);
@@ -66,7 +108,7 @@ describe('GET /api/places', () => {
     const res = await GET(new Request('http://x/api/places?q=5%20Loerie%20Ave', { headers: session }));
     const body = await res.json();
     expect(body.places.map((p: { name: string }) => p.name)).toEqual(['5 Loerie Ave', 'Loerie Avenue']);
-    expect(google.googleAutocomplete).toHaveBeenCalledWith('5 Loerie Ave', null, 'session-1234');
+    expect(google.googleAutocomplete).toHaveBeenCalledWith('5 Loerie Ave', null, 'session-1234', null);
     expect(res.headers.get('cache-control')).toBe('no-store');
   });
 

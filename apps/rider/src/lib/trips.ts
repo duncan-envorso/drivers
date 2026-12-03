@@ -1,9 +1,11 @@
 import {
   TRIP_ERROR_MESSAGES,
   isActiveTrip,
+  pickupArea,
   type DriverPosition,
   type FareQuote,
   type LatLng,
+  type PickupArea,
   type SharedQuote,
   type SharedRideInvite,
   type ShareMode,
@@ -27,6 +29,12 @@ export class TripError extends Error {
 function fail(error: { message: string; hint?: string | null }): never {
   const hint = error.hint ?? null;
   throw new TripError((hint && TRIP_ERROR_MESSAGES[hint]) || error.message, hint);
+}
+
+/** The outlines of the zones we pick up in, for keeping pickup suggestions inside them. Null when unknown. */
+export async function loadPickupArea(): Promise<PickupArea | null> {
+  const { data, error } = await supabase.rpc('pickup_areas');
+  return error ? null : pickupArea(data);
 }
 
 /** Names of the areas we pick up in, for the "not there yet" screen. */

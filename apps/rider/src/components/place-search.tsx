@@ -40,6 +40,7 @@ export interface PlaceOption {
  */
 export function PlaceSearch({
   label,
+  end,
   near,
   recent,
   saved,
@@ -48,6 +49,8 @@ export function PlaceSearch({
   onSave,
 }: {
   label: string;
+  /** Pickup search only suggests places inside our zones. */
+  end: 'pickup' | 'dropoff';
   near: LatLng | null;
   recent: PlaceSuggestion[];
   saved: SavedPlaces;
@@ -83,8 +86,8 @@ export function PlaceSearch({
     setLoading(true);
     const timer = setTimeout(() => {
       Promise.all([
-        searchPlaces(query, near, session, controller.signal),
-        askGoogle ? searchPlaces(query, near, session, controller.signal, true) : null,
+        searchPlaces(query, near, session, controller.signal, false, end),
+        askGoogle ? searchPlaces(query, near, session, controller.signal, true, end) : null,
       ])
         .then(([osm, google]) => {
           const extra = (google?.places ?? []).filter((g) => !osm.places.some((p) => p.id === g.id));

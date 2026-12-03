@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normaliseZoneShape } from './zones';
+import { inShapes, normaliseZoneShape, pickupArea, shapesBbox } from './zones';
 
 const open: [number, number][] = [
   [18.455142, -33.5910442],
@@ -63,5 +63,33 @@ describe('normaliseZoneShape', () => {
     expect(error({ type: 'Polygon', coordinates: [open.map(([x, y]) => [y, x])] })).toMatch(/swapped/);
     expect(error({ type: 'Polygon', coordinates: [[[200, 0], [1, 1], [2, 2]]] })).toMatch(/off the map/);
     expect(error({ hello: 1 })).toMatch(/isn’t GeoJSON/);
+  });
+});
+
+describe('the pickup area', () => {
+  const square = { type: 'Polygon', coordinates: [[[18.4, -33.6], [18.5, -33.6], [18.5, -33.5], [18.4, -33.5], [18.4, -33.6]]] };
+  const withHole = {
+    type: 'MultiPolygon',
+    coordinates: [
+      [
+        [[18.6, -33.6], [18.8, -33.6], [18.8, -33.4], [18.6, -33.4], [18.6, -33.6]],
+        [[18.65, -33.55], [18.75, -33.55], [18.75, -33.45], [18.65, -33.45], [18.65, -33.55]],
+      ],
+    ],
+  };
+
+  it('knows which points are inside a zone', () => {
+    expect(inShapes({ lat: -33.55, lng: 18.45 }, [square])).toBe(true);
+    expect(inShapes({ lat: -33.9, lng: 18.42 }, [square])).toBe(false); // Cape Town
+    expect(inShapes({ lat: -33.58, lng: 18.62 }, [square, withHole])).toBe(true);
+    expect(inShapes({ lat: -33.5, lng: 18.7 }, [square, withHole])).toBe(false); // in the hole
+    expect(inShapes({ lat: -33.55, lng: 18.45 }, [])).toBe(false);
+  });
+
+  it('finds the box around the zones', () => {
+    expect(shapesBbox([square, withHole])).toEqual([18.4, -33.6, 18.8, -33.4]);
+    expect(shapesBbox([])).toBeNull();
+    expect(pickupArea([])).toBeNull();
+    expect(pickupArea([square])).toEqual({ shapes: [square], bbox: [18.4, -33.6, 18.5, -33.5] });
   });
 });
