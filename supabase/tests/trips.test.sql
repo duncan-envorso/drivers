@@ -76,7 +76,7 @@ select test.eq((public.admin_zones() -> 0 ->> 'area_km2')::numeric > 10, true, '
 select test.as_user('e1000000-0000-0000-0000-000000000001');
 -- East to West on a 9 km road: R10 + 9 × R5 = R55, the default pricing.
 select test.eq(public.quote_fare(-34.04, 18.68, -34.04, 18.60, 9000),
-               '{"from_zone":"East","to_zone":"West","distance_m":9000,"distance_source":"road","passengers":1,"time_band":null,"multiplier":1,"fare_cents":5500}'::jsonb,
+               '{"from_zone":"East","to_zone":"West","distance_m":9000,"distance_source":"road","passengers":1,"time_band":null,"multiplier":1,"fare_cents":5500,"outside_area":false,"return_cents":0}'::jsonb,
                'quote from the road distance');
 select test.eq((public.quote_fare(-34.04, 18.60, -34.04, 18.68, 9000) ->> 'fare_cents')::int, 4600,
                'the pickup zone''s own rate applies: R10 + 9 × R4');
@@ -120,8 +120,8 @@ select test.eq(public.fare_for_distance(1000, 1000, 500, 2000, 1.2, 1000, 2), 30
 select test.as_user('e1000000-0000-0000-0000-000000000001');
 select test.fails($$select public.quote_fare(-33.92, 18.42, -34.04, 18.68)$$, 'pick up there',
                   'pickup outside every zone is refused');
-select test.fails($$select public.quote_fare(-34.04, 18.60, -33.92, 18.42)$$, 'drop off there',
-                  'drop-off outside every zone is refused');
+select test.eq((public.quote_fare(-34.04, 18.60, -33.92, 18.42) ->> 'outside_area')::boolean, true,
+               'a drop-off outside every zone can be quoted');
 select test.fails($$select public.quote_fare(-134, 18, -34, 18)$$, 'Invalid location',
                   'impossible coordinates are refused');
 
@@ -150,7 +150,7 @@ select test.eq((public.request_trip(-34.04, 18.60, -34.04, 18.68, 'Outside the S
                 - array['id', 'requested_at', 'search_started_at', 'driver', 'driver_location', 'pickup', 'dropoff',
                         'accepted_at', 'arrived_at', 'started_at', 'completed_at', 'cancelled_at', 'cancel_reason',
                         'cancelled_by_rider', 'paid_by', 'dropoff_note', 'needs_card', 'pickup_note']),
-               '{"status":"searching","fare_cents":5600,"distance_m":9000,"passengers":2,"time_band":null,"from_zone":"West","to_zone":"East"}'::jsonb,
+               '{"status":"searching","fare_cents":5600,"distance_m":9000,"passengers":2,"time_band":null,"from_zone":"West","to_zone":"East","outside_area":false,"return_cents":null}'::jsonb,
                'rider books at the quoted price, which is kept on the trip');
 select test.fails($$select public.request_trip(-34.04, 18.60, -34.04, 18.68)$$, 'already have a trip',
                   'one active trip per rider');

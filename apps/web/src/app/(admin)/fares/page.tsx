@@ -1,8 +1,8 @@
-import { fareCents, formatRand, hoursText, sharePlan, shareWithinCap, type Pricing } from '@drivers/shared';
+import { fareCents, formatRand, hoursText, returnCents, sharePlan, shareWithinCap, type Pricing } from '@drivers/shared';
 import { createClient } from '@/lib/supabase/server';
 import { SectionBoundary } from '@/components/section-boundary';
 import type { AdminZone } from '@/lib/trips';
-import { savePricing, saveSharing, saveZonePricing } from './actions';
+import { saveLongTrips, savePricing, saveSharing, saveZonePricing } from './actions';
 import { ZoneEditor } from './zone-editor';
 
 const randsText = (cents: number | null | undefined) =>
@@ -13,6 +13,16 @@ const randsText = (cents: number | null | undefined) =>
       : (cents / 100).toFixed(2);
 
 const EXAMPLE_KM = [2, 5, 10, 40];
+
+/**
+ * Atlantis to places riders go: road distance there, and the drive back to
+ * the edge of Atlantis (roughly), for the long trip example.
+ */
+const LONG_TRIP_EXAMPLES = [
+  { to: 'Cape Town city centre', km: 50, backKm: 47 },
+  { to: 'Cape Town airport', km: 55, backKm: 52 },
+  { to: 'Malmesbury', km: 45, backKm: 42 },
+];
 
 /** Four riders from one gym, all heading the same way, for the shared ride example. */
 const SHARE_EXAMPLE_KM = [2, 4, 6, 9];
@@ -48,6 +58,8 @@ export default async function FaresPage({
     (a, b) => Math.abs(SHARE_EXAMPLE_KM[a]! - SHARE_EXAMPLE_KM[b]!) * 1000,
     shareSettings,
   );
+  const maxTripKm = pricing.max_trip_km ?? 80;
+  const returnPct = pricing.return_pct ?? 0;
   const nightOn = pricing.night_multiplier > 1;
   const peakOn = pricing.peak_multiplier > 1;
   const percent = (m: number) => `${Math.round((m - 1) * 100)}%`;
@@ -58,8 +70,8 @@ export default async function FaresPage({
       <p className="muted">
         A trip costs a base fare plus a rate for each kilometre on the road, never less than the minimum. Each extra
         passenger adds a fixed amount, and night and busy times can cost more. Riders see the price before they book, it
-        stays fixed for the trip, and they pay the driver directly. Trips can only start and end inside an active zone;
-        the zone the trip starts in can have its own rates.
+        stays fixed for the trip, and they pay the driver directly. Trips must start inside an active zone but can end
+        anywhere, up to the longest trip below; the zone the trip starts in can have its own rates.
       </p>
 
       {actionError && (
@@ -159,6 +171,65 @@ export default async function FaresPage({
                   {nightOn && <td>{formatRand(fareCents(km * 1000, pricing, 1, pricing.night_multiplier))}</td>}
                 </tr>
               ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="card">
+        <h2>Trips out of our areas</h2>
+        <p className="muted">
+          Riders are only picked up inside an active zone, but they can be dropped anywhere, for example in Cape Town.
+          Those trips cost the same base fare and rate per km. The driver then drives back empty, so you can add a charge
+          for that: a share of the rate per km on the distance from the drop-off back to the nearest zone. It&apos;s
+          added after the minimum, isn&apos;t raised at night or busy times, and riders see it in the price before they
+          book. On a shared ride it&apos;s charged once, from the last drop-off, and split like the rest of the fare.
+        </p>
+        <form action={saveLongTrips} className="pricing-form">
+          <label>
+            Longest trip (km)
+            <input name="max_trip_km" defaultValue={maxTripKm} inputMode="numeric" required />
+          </label>
+          <label>
+            Drive back (% of the rate per km)
+            <input name="return_pct" defaultValue={returnPct} inputMode="numeric" required />
+          </label>
+          <p className="muted small full">
+            The longest trip counts the road distance riders are charged for. 0% switches the drive-back charge off;
+            50% means the rider pays half of the driver&apos;s empty kilometres back, 100% all of them.
+          </p>
+          <p className="full">
+            <button className="primary" type="submit">
+              Save out-of-area trips
+            </button>
+          </p>
+        </form>
+
+        <h3>Example: from Atlantis</h3>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>To</th>
+                <th>Trip</th>
+                <th>Drive back</th>
+                <th>Rider pays</th>
+              </tr>
+            </thead>
+            <tbody>
+              {LONG_TRIP_EXAMPLES.map((e) => {
+                const back = returnCents(e.backKm * 1000, pricing.per_km_cents, returnPct);
+                return (
+                  <tr key={e.to}>
+                    <td>
+                      {e.to} · about {e.km} km
+                    </td>
+                    <td>{e.km > maxTripKm ? 'Too far' : formatRand(fareCents(e.km * 1000, pricing))}</td>
+                    <td>{e.km > maxTripKm ? '' : back ? `${formatRand(back)} for ${e.backKm} km` : 'Off'}</td>
+                    <td>{e.km > maxTripKm ? '' : formatRand(fareCents(e.km * 1000, pricing) + back)}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -325,7 +396,9 @@ export default async function FaresPage({
 
       <section className="card">
         <h2>Zones</h2>
-        <p className="muted">Where we operate. Pickup and drop-off must both be inside an active zone.</p>
+        <p className="muted">
+          Where we pick up. Pickups must be inside an active zone; drop-offs can be anywhere up to the longest trip.
+        </p>
         <SectionBoundary label="The zone editor">
           <ZoneEditor zones={zones} />
         </SectionBoundary>

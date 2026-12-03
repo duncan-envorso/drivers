@@ -234,7 +234,10 @@ export default function Home() {
   }
 
   const outsideHint =
-    quoteError instanceof TripError && quoteError.hint?.startsWith('outside_area') ? quoteError.hint : null;
+    quoteError instanceof TripError &&
+    (quoteError.hint?.startsWith('outside_area') || quoteError.hint === 'trip_too_long')
+      ? quoteError.hint
+      : null;
 
   // The areas we serve, for the "not there yet" screen. A small read, only when needed.
   useEffect(() => {
@@ -414,10 +417,14 @@ export default function Home() {
             <Icon name="pin" size={64} color={colors.stone} strokeWidth={2} />
           </View>
           <Display size={32}>
-            {outsideHint === 'outside_area_pickup' ? c.notThereYetPickup : c.notThereYetDropoff(dropoffLabel === c.pinOnMap ? null : dropoffLabel)}
+            {outsideHint === 'outside_area_pickup'
+              ? c.notThereYetPickup
+              : outsideHint === 'trip_too_long'
+                ? c.tooFar
+                : c.notThereYetDropoff(dropoffLabel === c.pinOnMap ? null : dropoffLabel)}
           </Display>
-          <Body size={18}>{c.growing}</Body>
-          {areas.length > 0 && (
+          <Body size={18}>{outsideHint === 'trip_too_long' ? c.tooFarBody : c.growing}</Body>
+          {outsideHint !== 'trip_too_long' && areas.length > 0 && (
             <View style={{ gap: 10 }}>
               <Body bold size={15}>
                 {c.whereWeGo}
@@ -484,6 +491,7 @@ export default function Home() {
                   {c.wontChange}
                   {quote.time_band === 'night' ? ` ${c.nightRate}` : quote.time_band === 'peak' ? ` ${c.busyRate}` : ''}
                   {quote.passengers > 1 ? ` ${c.forPeople(quote.passengers)}` : ''}
+                  {quote.return_cents && !cheaper ? ` ${c.driveBack(formatRand(quote.return_cents))}` : ''}
                 </Body>
               </>
             ) : quoteError ? (
