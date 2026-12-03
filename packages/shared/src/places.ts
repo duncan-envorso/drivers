@@ -7,6 +7,7 @@
  */
 
 import type { LatLng } from './trips';
+import type { Bbox } from './zones';
 
 export interface Place extends LatLng {
   /** Stable for the same OpenStreetMap object, for de-duplicating recent places. */
@@ -40,8 +41,9 @@ export function cleanQuery(q: unknown): string | null {
  * The Photon request. The rider's position is rounded to about 1 km so the
  * same search from nearby phones hits the same cache entry.
  */
-export function photonUrl(q: string, near?: LatLng | null, limit = 8): string {
-  const params = new URLSearchParams({ q, limit: String(limit), lang: 'en', bbox: SEARCH_BBOX.join(',') });
+export function photonUrl(q: string, near?: LatLng | null, limit = 8, bbox?: Bbox | null): string {
+  const box = bbox ? bbox.map((x) => Number(x.toFixed(4))) : SEARCH_BBOX;
+  const params = new URLSearchParams({ q, limit: String(limit), lang: 'en', bbox: box.join(',') });
   if (near && inBbox(near)) {
     params.set('lat', near.lat.toFixed(2));
     params.set('lon', near.lng.toFixed(2));
@@ -166,13 +168,39 @@ export function storedPlace(p: Place, now: number): PlaceSuggestion {
 // Between Cape Town and Atlantis; 50 km covers both. Google's largest bias radius.
 const DEFAULT_BIAS = { lat: -33.8, lng: 18.55 };
 
-export function googleAutocompleteBody(q: string, near: LatLng | null, sessionToken: string) {
+/**
+ * The Autocomplete (New) request. With `within` (the pickup area's box),
+ * Google only suggests places inside it; otherwise it prefers places near the
+ * rider or between Cape Town and Atlantis.
+ */
+type GoogleLatLng = { latitude: number; longitude: number };
+
+export interface GoogleAutocompleteBody {
+  input: string;
+  sessionToken: string;
+  includedRegionCodes: string[];
+  languageCode: string;
+  locationBias?: { circle: { center: GoogleLatLng; radius: number } };
+  locationRestriction?: { rectangle: { low: GoogleLatLng; high: GoogleLatLng } };
+}
+
+export function googleAutocompleteBody(
+  q: string,
+  near: LatLng | null,
+  sessionToken: string,
+  within?: Bbox | null,
+): GoogleAutocompleteBody {
   const center = near && inBbox(near) ? near : DEFAULT_BIAS;
+  const base = { input: q, sessionToken, includedRegionCodes: ['za'], languageCode: 'en' };
+  if (within) {
+    const [w, s, e, n] = within;
+    return {
+      ...base,
+      locationRestriction: { rectangle: { low: { latitude: s, longitude: w }, high: { latitude: n, longitude: e } } },
+    };
+  }
   return {
-    input: q,
-    sessionToken,
-    includedRegionCodes: ['za'],
-    languageCode: 'en',
+    ...base,
     locationBias: {
       circle: { center: { latitude: center.lat, longitude: center.lng }, radius: 50000 },
     },

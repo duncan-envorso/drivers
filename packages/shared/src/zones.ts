@@ -114,3 +114,69 @@ export function normaliseZoneShape(input: unknown): ZoneShapeResult {
   }
   return { ok: true, shape: { type: 'MultiPolygon', coordinates } };
 }
+
+// ---------------------------------------------------------------------------
+// Where we pick up: the active zones as GeoJSON, for limiting pickup search.
+// ---------------------------------------------------------------------------
+
+/** West, south, east, north. */
+export type Bbox = [number, number, number, number];
+
+/** The active zones' outlines, as public.pickup_areas() returns them. */
+export interface PickupArea {
+  shapes: unknown[];
+  bbox: Bbox;
+}
+
+/** Each polygon of a Polygon or MultiPolygon: its outer ring, then any holes. */
+function areaPolygons(shape: unknown): Ring[][] {
+  const s = shape as { type?: unknown; coordinates?: unknown };
+  if (s?.type === 'Polygon' && Array.isArray(s.coordinates)) return [s.coordinates as Ring[]];
+  if (s?.type === 'MultiPolygon' && Array.isArray(s.coordinates)) return s.coordinates as Ring[][];
+  return [];
+}
+
+function inRing(lng: number, lat: number, ring: Ring): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i]!;
+    const [xj, yj] = ring[j]!;
+    if (yi > lat !== yj > lat && lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** Whether a point is inside any of the shapes (holes excluded). */
+export function inShapes(p: { lat: number; lng: number }, shapes: unknown[]): boolean {
+  return shapes.some((shape) =>
+    areaPolygons(shape).some(
+      ([outer, ...holes]) => !!outer && inRing(p.lng, p.lat, outer) && !holes.some((h) => inRing(p.lng, p.lat, h)),
+    ),
+  );
+}
+
+/** The box around all the shapes, or null when there are none. */
+export function shapesBbox(shapes: unknown[]): Bbox | null {
+  let w = Infinity;
+  let s = Infinity;
+  let e = -Infinity;
+  let n = -Infinity;
+  for (const shape of shapes) {
+    for (const polygon of areaPolygons(shape)) {
+      for (const [lng, lat] of polygon[0] ?? []) {
+        w = Math.min(w, lng);
+        e = Math.max(e, lng);
+        s = Math.min(s, lat);
+        n = Math.max(n, lat);
+      }
+    }
+  }
+  return Number.isFinite(w) ? [w, s, e, n] : null;
+}
+
+/** The pickup area from public.pickup_areas()'s answer, or null when no zone is active. */
+export function pickupArea(shapes: unknown): PickupArea | null {
+  const list = Array.isArray(shapes) ? shapes : [];
+  const bbox = shapesBbox(list);
+  return bbox ? { shapes: list, bbox } : null;
+}

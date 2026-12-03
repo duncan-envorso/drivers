@@ -185,7 +185,7 @@ describe('WhatsApp ride chat', () => {
     expect(conv.state).toBe('confirm');
     expect(conv.data.pickup).toEqual({ lat: -33.57, lng: 18.49, name: 'Wesfleur Ave' });
     expect(conv.stateExpiresAt).toBe(new Date(NOW.getTime() + 10 * 60_000).toISOString());
-    expect(deps.searchPlaces).toHaveBeenCalledWith('day hospital', conv.data.pickup, 'session-0001', false);
+    expect(deps.searchPlaces).toHaveBeenCalledWith('day hospital', conv.data.pickup, 'session-0001', false, 'dropoff');
     expect(deps.quote).toHaveBeenCalledWith(RIDER, conv.data.pickup, conv.data.dropoff, 4200, 2);
     const quote = replies[0]!;
     expect(quote.kind === 'buttons' && quote.body).toContain('*R45* · fixed price');
@@ -227,7 +227,7 @@ describe('WhatsApp ride chat', () => {
       () => text('spar'),
       (r) => tap(r, 'Search more'),
     ]);
-    expect(deps.searchPlaces).toHaveBeenLastCalledWith('spar', null, 'session-0001', true);
+    expect(deps.searchPlaces).toHaveBeenLastCalledWith('spar', null, 'session-0001', true, 'pickup');
     const list = replies[0]!;
     expect(list.kind === 'list' && list.rows.some((r) => r.title === 'Search more')).toBe(false);
   });

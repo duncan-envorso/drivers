@@ -40,7 +40,8 @@ export interface SearchResult {
 
 /**
  * Places matching what the rider typed, nearest first. With more, asks
- * Google only (after the rider tapped "Search more"). Throws a SearchError.
+ * Google only (after the rider tapped "Search more"). For the pickup, only
+ * places inside our zones come back. Throws a SearchError.
  */
 export async function searchPlaces(
   query: string,
@@ -48,11 +49,14 @@ export async function searchPlaces(
   session: string,
   signal?: AbortSignal,
   more = false,
+  end: 'pickup' | 'dropoff' = 'dropoff',
 ): Promise<SearchResult> {
   const q = cleanQuery(query);
   if (!q) return { places: [], canSearchMore: false };
   const params = new URLSearchParams({ q });
   if (more) params.set('more', '1');
+  // Pickups: only places inside the zones we pick up in.
+  if (end === 'pickup') params.set('end', 'pickup');
   // Rounded to about 1 km so nearby riders share the server's cache.
   if (near) {
     params.set('lat', near.lat.toFixed(2));

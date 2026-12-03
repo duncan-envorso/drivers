@@ -1,4 +1,4 @@
-import { inBbox, parsePhoton, photonUrl, PHOTON_URL, type LatLng, type Place } from '@drivers/shared';
+import { inBbox, inShapes, parsePhoton, photonUrl, PHOTON_URL, type LatLng, type PickupArea, type Place } from '@drivers/shared';
 
 /**
  * Photon, the free OpenStreetMap geocoder behind place search. Used by
@@ -7,11 +7,17 @@ import { inBbox, parsePhoton, photonUrl, PHOTON_URL, type LatLng, type Place } f
 
 const HEADERS = { 'User-Agent': 'drivers-ride-app/1.0 (place search)' };
 
-/** Places matching a search, nearest to `near` first. Throws when Photon is down. */
-export async function searchPhoton(q: string, near: LatLng | null): Promise<Place[]> {
-  const res = await fetch(photonUrl(q, near), { headers: HEADERS, signal: AbortSignal.timeout(6000) });
+/**
+ * Places matching a search, nearest to `near` first. With `within` (the
+ * pickup area), only places inside its zones: Photon searches the box around
+ * them and anything outside the outlines is dropped. Throws when Photon is down.
+ */
+export async function searchPhoton(q: string, near: LatLng | null, within?: PickupArea | null): Promise<Place[]> {
+  const url = within ? photonUrl(q, near, 20, within.bbox) : photonUrl(q, near);
+  const res = await fetch(url, { headers: HEADERS, signal: AbortSignal.timeout(6000) });
   if (!res.ok) throw new Error(`Photon answered ${res.status}`);
-  return parsePhoton(await res.json());
+  const places = parsePhoton(await res.json());
+  return within ? places.filter((p) => inShapes(p, within.shapes)).slice(0, 8) : places;
 }
 
 /**

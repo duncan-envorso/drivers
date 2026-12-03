@@ -2,6 +2,7 @@ import {
   MAX_PASSENGERS,
   formatDistance,
   formatRand,
+  inShapes,
   isActiveTrip,
   nameList,
   parseShareCode,
@@ -9,6 +10,7 @@ import {
   savingPercent,
   type FareQuote,
   type LatLng,
+  type PickupArea,
   type Place,
   type PlaceSuggestion,
   type SharedQuote,
@@ -55,6 +57,7 @@ import {
   TripError,
   activeAreaNames,
   currentTrip,
+  loadPickupArea,
   loadName,
   quoteSharedRide,
   requestSharedTrip,
@@ -67,6 +70,14 @@ type End = 'pickup' | 'dropoff';
 /** Alone, with strangers going the same way, or starting a ride for friends. */
 type ShareChoice = 'solo' | 'open' | 'group';
 const MAP_KEY = 'show-map';
+
+/**
+ * Recent and saved places that can be a pickup: those inside our zones, and
+ * those whose position isn't known until they're picked (old Google places).
+ * Everything, when the zones couldn't be loaded.
+ */
+const canPickUpAt = (area: PickupArea | null) => (p: PlaceSuggestion) =>
+  !area || typeof p.lat !== 'number' || typeof p.lng !== 'number' || inShapes({ lat: p.lat, lng: p.lng }, area.shapes);
 
 /** Rough minutes for a road distance, for "about 9 min". */
 const minutesFor = (metres: number) => Math.max(1, Math.round(metres / 500));
@@ -123,6 +134,7 @@ export default function Home() {
   const [codeOpen, setCodeOpen] = useState(false);
   const [quoteError, setQuoteError] = useState<unknown>(null);
   const [areas, setAreas] = useState<string[]>([]);
+  const [pickupArea, setPickupArea] = useState<PickupArea | null>(null);
   const [locationError, setLocationError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -145,6 +157,9 @@ export default function Home() {
   useEffect(() => {
     loadRecentPlaces().then(setRecent);
     loadSavedPlaces().then(setSaved);
+    loadPickupArea()
+      .then(setPickupArea)
+      .catch(() => {});
     AsyncStorage.getItem(MAP_KEY)
       .then((v) => setShowMap(v === '1'))
       .catch(() => {});
@@ -704,10 +719,15 @@ export default function Home() {
             >
               <PlaceSearch
                 key={setting}
+                end={setting}
                 label={setting === 'pickup' ? c.searchPickup : c.searchDropoff}
                 near={me ?? pickup}
-                recent={recent}
-                saved={saved}
+                recent={setting === 'pickup' ? recent.filter(canPickUpAt(pickupArea)) : recent}
+                saved={
+                  setting === 'pickup'
+                    ? Object.fromEntries(Object.entries(saved).filter(([, p]) => !!p && canPickUpAt(pickupArea)(p)))
+                    : saved
+                }
                 onSave={(kind, place) => savePlace(kind, place).then(setSaved)}
                 onPick={pickPlace}
                 options={[

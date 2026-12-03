@@ -17,6 +17,7 @@ import {
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { env } from '@/lib/env';
 import { googleAutocomplete, googleKey, googlePlacePosition } from '@/lib/google-places';
+import { getPickupArea } from '@/lib/pickup-area';
 import { nameForPoint, searchPhoton } from '@/lib/place-search';
 import { trackingUrl } from '@/lib/tracking';
 import { sendMessage, type IncomingMessage } from '@/lib/whatsapp';
@@ -46,12 +47,13 @@ async function rpc<T>(db: SupabaseClient, fn: string, args: Record<string, unkno
 
 export function chatDeps(db: SupabaseClient, origin: string): ChatDeps {
   return {
-    async searchPlaces(q, near, session, googleOnly) {
+    async searchPlaces(q, near, session, googleOnly, end) {
+      const within = end === 'pickup' ? await getPickupArea() : null;
       const google = !!googleKey() && canAskGoogle(q);
       if (googleOnly) {
         if (!google) return { places: [], canSearchMore: false };
         try {
-          return { places: await googleAutocomplete(q, near, session), canSearchMore: false };
+          return { places: await googleAutocomplete(q, near, session, within), canSearchMore: false };
         } catch (err) {
           console.error('google place search failed', err);
           return null;
@@ -59,7 +61,7 @@ export function chatDeps(db: SupabaseClient, origin: string): ChatDeps {
       }
       let photon: Place[] | null = null;
       try {
-        photon = await searchPhoton(q, near);
+        photon = await searchPhoton(q, near, within);
       } catch (err) {
         console.error('place search failed', err);
       }
@@ -69,7 +71,7 @@ export function chatDeps(db: SupabaseClient, origin: string): ChatDeps {
       let fromGoogle: PlaceSuggestion[] = [];
       if (google && (!photon || photon.length === 0 || needsGoogle(q, photon))) {
         try {
-          fromGoogle = await googleAutocomplete(q, near, session);
+          fromGoogle = await googleAutocomplete(q, near, session, within);
         } catch (err) {
           console.error('google place search failed', err);
         }

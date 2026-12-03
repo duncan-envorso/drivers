@@ -38,6 +38,12 @@ describe('place search', () => {
     expect(url.searchParams.get('lon')).toBe('18.49');
   });
 
+  it('searches only the pickup area when given one', () => {
+    const url = new URL(photonUrl('mall', null, 20, [18.40001, -33.65, 18.55, -33.5]));
+    expect(url.searchParams.get('bbox')).toBe('18.4,-33.65,18.55,-33.5');
+    expect(url.searchParams.get('limit')).toBe('20');
+  });
+
   it('leaves out a position far away', () => {
     const url = new URL(photonUrl('wesfleur', { lat: -26.2, lng: 28.0 }));
     expect(url.searchParams.has('lat')).toBe(false);
@@ -122,8 +128,17 @@ describe('Google fallback', () => {
     const body = googleAutocompleteBody('5 Loerie Ave', { lat: -33.57, lng: 18.49 }, 'tok');
     expect(body.includedRegionCodes).toEqual(['za']);
     expect(body.sessionToken).toBe('tok');
-    expect(body.locationBias.circle.center).toEqual({ latitude: -33.57, longitude: 18.49 });
-    expect(googleAutocompleteBody('x', { lat: -26.2, lng: 28 }, 't').locationBias.circle.center.latitude).toBe(-33.8);
+    expect(body.locationBias!.circle.center).toEqual({ latitude: -33.57, longitude: 18.49 });
+    expect(googleAutocompleteBody('x', { lat: -26.2, lng: 28 }, 't').locationBias!.circle.center.latitude).toBe(-33.8);
+  });
+
+  it('keeps pickup suggestions inside the pickup area', () => {
+    const body = googleAutocompleteBody('mall', { lat: -33.57, lng: 18.49 }, 'tok', [18.4, -33.65, 18.55, -33.5]);
+    expect(body.locationBias).toBeUndefined();
+    expect(body.locationRestriction!.rectangle).toEqual({
+      low: { latitude: -33.65, longitude: 18.4 },
+      high: { latitude: -33.5, longitude: 18.55 },
+    });
   });
 
   it('reads autocomplete suggestions', () => {

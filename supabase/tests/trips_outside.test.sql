@@ -102,3 +102,13 @@ select test.as_user('a2000000-0000-0000-0000-000000000001');
 select public.admin_save_fare_settings(public.admin_fare_settings() || '{"return_pct":0}');
 select test.as_postgres();
 update public.fare_zones set active = false where name = 'Hill Town';
+
+-- ---------------------------------------------------------------- the pickup area
+select test.as_user('e3000000-0000-0000-0000-000000000001');
+select test.eq((select count(*)::int from jsonb_array_elements(public.pickup_areas()) a
+                 where a ->> 'type' = 'MultiPolygon'), jsonb_array_length(public.pickup_areas()),
+               'riders read the active zones'' outlines for pickup search');
+select test.eq(public.pickup_areas()::text like '%18.4,-32.55%', false, 'a paused zone is left out');
+select test.as_postgres();
+select test.eq(has_function_privilege('anon', 'public.pickup_areas()', 'execute'), false,
+               'signed-out callers cannot read them');

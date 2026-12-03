@@ -123,6 +123,8 @@ export interface ChatDeps {
     near: LatLng | null,
     session: string,
     googleOnly: boolean,
+    /** Pickup search only suggests places inside our zones. */
+    end: 'pickup' | 'dropoff',
   ): Promise<{ places: PlaceSuggestion[]; canSearchMore: boolean } | null>;
   placePosition(googlePlaceId: string, session: string): Promise<LatLng | null>;
   /** A name for a shared pin, such as its street. */
@@ -499,7 +501,7 @@ export async function handleMessage(
     }
     data.session ??= deps.newSession();
     const near = which === 'dropoff' ? (data.pickup ?? null) : null;
-    const res = await deps.searchPlaces(q, near, data.session, googleOnly);
+    const res = await deps.searchPlaces(q, near, data.session, googleOnly, which);
     if (!res) {
       say(t().searchDown);
       state = which;
