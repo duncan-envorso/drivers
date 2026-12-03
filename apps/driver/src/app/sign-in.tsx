@@ -1,7 +1,7 @@
 import { LANGS, LANG_NAMES, normalisePhone } from '@drivers/shared';
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Linking, ScrollView, StyleSheet, View } from 'react-native';
 import { Icon, Mark } from '@/components/brand';
 import { LangSwitch } from '@/components/lang-switch';
 import { Big, Body, Button, Choice, Display, ErrorText, Field, Heading, Hero, Notice, Screen, TopBar, colors } from '@/components/ui';
@@ -127,7 +127,7 @@ export default function SignIn() {
 
   return (
     <Screen bg={colors.chalk}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <TopBar
           onBack={
             step === 'waiting'

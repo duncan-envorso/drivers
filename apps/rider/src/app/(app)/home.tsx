@@ -17,8 +17,8 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, BackHandler, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, BackHandler, Keyboard, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from 'react-native';
 import { Icon, Wordmark } from '@/components/brand';
 import { LangSwitch } from '@/components/lang-switch';
 import { PlaceSearch } from '@/components/place-search';
@@ -96,6 +96,13 @@ export default function Home() {
   const [saved, setSaved] = useState<SavedPlaces>({});
   const [showMap, setShowMap] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // While searching, the search box is scrolled to the top so the keyboard
+  // can't cover it or the suggestions under it.
+  const homeScroll = useRef<ScrollViewInstance>(null);
+  const searchY = useRef(0);
+  const showSearch = useCallback(() => {
+    homeScroll.current?.scrollTo({ y: Math.max(0, searchY.current - 8), animated: true });
+  }, []);
 
   const [pickupNote, setPickupNote] = useState('');
   const [dropoffNote, setDropoffNote] = useState('');
@@ -249,6 +256,17 @@ export default function Home() {
     });
     return () => sub.remove();
   }, [searching, confirming]);
+
+  useEffect(() => {
+    if (!searching) return;
+    const t = setTimeout(showSearch, 50);
+    // Again once the keyboard is up and the screen has made room for it.
+    const sub = Keyboard.addListener('keyboardDidShow', showSearch);
+    return () => {
+      clearTimeout(t);
+      sub.remove();
+    };
+  }, [searching, setting, showSearch]);
 
   // A pin works where streets have no names or addresses.
   const onTap = useCallback(
@@ -439,7 +457,7 @@ export default function Home() {
           : c.shareNobodyYet(waitText(sharing.wait_seconds), formatRand(quote?.fare_cents ?? 0));
     return (
       <Screen bg={colors.chalk}>
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+        <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
           <TopBar title={c.checkRide} onBack={() => setConfirming(false)} backLabel={c.back} />
           <ScrollView contentContainerStyle={[styles.page, pad]} keyboardShouldPersistTaps="handled">
             <Card tint={colors.sand}>
@@ -574,187 +592,200 @@ export default function Home() {
   const first = name?.split(' ')[0];
   return (
     <Screen>
-      <ScrollView contentContainerStyle={[styles.home, { padding: L.gutter }]} keyboardShouldPersistTaps="handled">
-        <View style={styles.header}>
-          <Wordmark size={24} />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={c.settings}
-            onPress={() => setSettingsOpen(true)}
-            style={styles.profile}
-          >
-            {first ? (
-              <Text style={styles.profileText} maxFontSizeMultiplier={maxScale.fixed}>
-                {first[0]?.toUpperCase()}
-              </Text>
-            ) : (
-              <Icon name="user" size={22} />
-            )}
-          </Pressable>
-        </View>
-
-        <View>
-          {first && (
-            <Body muted size={18}>
-              {c.hi(first)}
-            </Body>
-          )}
-          <Display size={34}>{c.whereToday}</Display>
-        </View>
-
-        <View style={styles.ends}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`${c.pickUp}: ${pickupText ?? c.whereAreYou}. ${c.change}`}
-            onPress={() => openSearch('pickup')}
-            style={[styles.end, styles.endTop, searching && setting === 'pickup' && styles.endActive]}
-          >
-            <Icon name="dot" size={22} />
-            <View style={{ flex: 1 }}>
-              <Label>{c.pickUp}</Label>
-              <Body bold size={17}>
-                {pickupText ?? c.whereAreYou}
-              </Body>
-            </View>
-            <Text style={styles.link} maxFontSizeMultiplier={maxScale.button}>
-              {c.change}
-            </Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`${c.whereTo} ${dropoffLabel ?? ''}`}
-            onPress={() => openSearch('dropoff')}
-            style={[styles.end, searching && setting === 'dropoff' && styles.endActive]}
-          >
-            <Icon name="square" size={22} strokeWidth={2.6} />
-            <Text
-              style={[styles.whereTo, !dropoffLabel && { color: colors.stone }]}
-              numberOfLines={3}
-              maxFontSizeMultiplier={maxScale.heading}
+      {/* Android draws edge to edge, so the screen doesn't shrink for the keyboard on its own. */}
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+        <ScrollView
+          ref={homeScroll}
+          contentContainerStyle={[styles.home, { padding: L.gutter }, searching && { minHeight: L.height * 1.5 }]}
+          keyboardShouldPersistTaps="handled"
+        >
+          <View style={styles.header}>
+            <Wordmark size={24} />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={c.settings}
+              onPress={() => setSettingsOpen(true)}
+              style={styles.profile}
             >
-              {dropoffLabel ?? c.whereTo}
-            </Text>
-          </Pressable>
-        </View>
-
-        {invite ? (
-          <Notice tone="highlight" icon="people" border>
-            <Body bold>{c.joining(nameList(invite.riders.map((r) => r.first_name), c.and))}</Body>
-            <Pressable accessibilityRole="button" onPress={stopJoining} hitSlop={8} style={styles.linkButton}>
-              <Text style={styles.link} maxFontSizeMultiplier={maxScale.button}>
-                {c.dontJoin}
-              </Text>
+              {first ? (
+                <Text style={styles.profileText} maxFontSizeMultiplier={maxScale.fixed}>
+                  {first[0]?.toUpperCase()}
+                </Text>
+              ) : (
+                <Icon name="user" size={22} />
+              )}
             </Pressable>
-          </Notice>
-        ) : (
-          <Pressable accessibilityRole="button" onPress={() => setCodeOpen(true)} style={styles.infoRow}>
-            <Icon name="people" size={22} color={colors.atlantic} strokeWidth={2.2} />
-            <Body bold size={15} style={{ flex: 1 }}>
-              {c.haveCode}
-            </Body>
-            <Icon name="chevron" size={22} color={colors.stone} />
-          </Pressable>
-        )}
+          </View>
 
-        {locationError && (
-          <Notice tone="warn" icon="locate">
-            {locationError === 'denied' ? c.locationDenied : c.locationFailed}
-          </Notice>
-        )}
+          <View>
+            {first && (
+              <Body muted size={18}>
+                {c.hi(first)}
+              </Body>
+            )}
+            <Display size={34}>{c.whereToday}</Display>
+          </View>
 
-        {searching ? (
-          <Card border="ink">
-            <PlaceSearch
-              key={setting}
-              label={setting === 'pickup' ? c.searchPickup : c.searchDropoff}
-              near={me ?? pickup}
-              recent={recent}
-              saved={saved}
-              onSave={(kind, place) => savePlace(kind, place).then(setSaved)}
-              onPick={pickPlace}
-              options={[
-                ...(setting === 'pickup' && me ? [{ key: 'me', title: c.useMyLocation, icon: 'locate' as const, onPress: useMyLocation }] : []),
-                { key: 'map', title: c.chooseOnMap, icon: 'map' as const, onPress: chooseOnMap },
-              ]}
-            />
-          </Card>
-        ) : (
-          (recent.length > 0 || saved.home || saved.work) && (
-            <View style={{ gap: 8 }}>
-              <View style={styles.sectionHead}>
-                <Heading size={16}>{c.yourPlaces}</Heading>
-                <Body muted size={14}>
-                  {c.fixedFares}
+          <View style={styles.ends}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${c.pickUp}: ${pickupText ?? c.whereAreYou}. ${c.change}`}
+              onPress={() => openSearch('pickup')}
+              style={[styles.end, styles.endTop, searching && setting === 'pickup' && styles.endActive]}
+            >
+              <Icon name="dot" size={22} />
+              <View style={{ flex: 1 }}>
+                <Label>{c.pickUp}</Label>
+                <Body bold size={17}>
+                  {pickupText ?? c.whereAreYou}
                 </Body>
               </View>
-              {[
-                ...(saved.home ? [{ p: saved.home, icon: 'home' as const, title: c.savedHome }] : []),
-                ...(saved.work ? [{ p: saved.work, icon: 'pin' as const, title: c.savedWork }] : []),
-                ...recent
-                  .filter((p) => p.id !== saved.home?.id && p.id !== saved.work?.id)
-                  .slice(0, 4)
-                  .map((p) => ({ p, icon: 'clock' as const, title: p.name })),
-              ].map(({ p, icon, title }) => (
-                <RowButton
-                  key={`${icon}:${p.id}`}
-                  title={title}
-                  subtitle={title === p.name ? p.detail : p.name}
-                  onPress={async () => {
-                    // A Google place kept past 30 days is looked up again first.
-                    let place: Place;
-                    try {
-                      place = await resolvePlace(p, null);
-                    } catch {
-                      openSearch('dropoff');
-                      return;
-                    }
-                    setSetting('dropoff');
-                    setDropoff({ lat: place.lat, lng: place.lng });
-                    setDropoffLabel(place.name);
-                    rememberPlace(place).then(setRecent);
-                    if (pickup) setConfirming(true);
-                  }}
-                  left={
-                    <View style={styles.placeIcon}>
-                      <Icon name={icon} size={22} />
-                    </View>
-                  }
-                />
-              ))}
-            </View>
-          )
-        )}
-
-        {showMap && (
-          <View style={{ gap: 8 }}>
-            <Body muted size={14}>
-              {setting === 'pickup' ? c.tapMapPickup : c.tapMapDropoff}
-            </Body>
-            <TripMap
-              markers={markers}
-              onTap={onTap}
-              fitKey={pickup && !dropoff ? 'pickup' : 'both'}
-              style={{ height: Math.max(220, Math.min(320, L.height * 0.42)) }}
-            />
+              <Text style={styles.link} maxFontSizeMultiplier={maxScale.button}>
+                {c.change}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${c.whereTo} ${dropoffLabel ?? ''}`}
+              onPress={() => openSearch('dropoff')}
+              style={[styles.end, searching && setting === 'dropoff' && styles.endActive]}
+            >
+              <Icon name="square" size={22} strokeWidth={2.6} />
+              <Text
+                style={[styles.whereTo, !dropoffLabel && { color: colors.stone }]}
+                numberOfLines={3}
+                maxFontSizeMultiplier={maxScale.heading}
+              >
+                {dropoffLabel ?? c.whereTo}
+              </Text>
+            </Pressable>
           </View>
-        )}
 
-        <Pressable accessibilityRole="button" onPress={toggleMap} style={styles.infoRow}>
-          <Icon name="map" size={22} color={colors.atlantic} strokeWidth={2.2} />
-          <Body size={15} style={{ flex: 1 }}>
-            {showMap ? c.dataSaverOff : c.dataSaverOn}
-          </Body>
-          <Text style={styles.link} maxFontSizeMultiplier={maxScale.button}>
-            {showMap ? c.hideMap : c.showMap}
-          </Text>
-        </Pressable>
-        <View style={styles.infoRow}>
-          <Icon name="cash" size={22} color={colors.atlantic} strokeWidth={2.2} />
-          <Body size={15} style={{ flex: 1 }}>
-            {c.payDriverDirect}
-          </Body>
-        </View>
-      </ScrollView>
+          {invite ? (
+            <Notice tone="highlight" icon="people" border>
+              <Body bold>{c.joining(nameList(invite.riders.map((r) => r.first_name), c.and))}</Body>
+              <Pressable accessibilityRole="button" onPress={stopJoining} hitSlop={8} style={styles.linkButton}>
+                <Text style={styles.link} maxFontSizeMultiplier={maxScale.button}>
+                  {c.dontJoin}
+                </Text>
+              </Pressable>
+            </Notice>
+          ) : (
+            <Pressable accessibilityRole="button" onPress={() => setCodeOpen(true)} style={styles.infoRow}>
+              <Icon name="people" size={22} color={colors.atlantic} strokeWidth={2.2} />
+              <Body bold size={15} style={{ flex: 1 }}>
+                {c.haveCode}
+              </Body>
+              <Icon name="chevron" size={22} color={colors.stone} />
+            </Pressable>
+          )}
+
+          {locationError && (
+            <Notice tone="warn" icon="locate">
+              {locationError === 'denied' ? c.locationDenied : c.locationFailed}
+            </Notice>
+          )}
+
+          {searching ? (
+            <Card
+              border="ink"
+              onLayout={(e) => {
+                searchY.current = e.nativeEvent.layout.y;
+                showSearch();
+              }}
+            >
+              <PlaceSearch
+                key={setting}
+                label={setting === 'pickup' ? c.searchPickup : c.searchDropoff}
+                near={me ?? pickup}
+                recent={recent}
+                saved={saved}
+                onSave={(kind, place) => savePlace(kind, place).then(setSaved)}
+                onPick={pickPlace}
+                options={[
+                  ...(setting === 'pickup' && me ? [{ key: 'me', title: c.useMyLocation, icon: 'locate' as const, onPress: useMyLocation }] : []),
+                  { key: 'map', title: c.chooseOnMap, icon: 'map' as const, onPress: chooseOnMap },
+                ]}
+              />
+            </Card>
+          ) : (
+            (recent.length > 0 || saved.home || saved.work) && (
+              <View style={{ gap: 8 }}>
+                <View style={styles.sectionHead}>
+                  <Heading size={16}>{c.yourPlaces}</Heading>
+                  <Body muted size={14}>
+                    {c.fixedFares}
+                  </Body>
+                </View>
+                {[
+                  ...(saved.home ? [{ p: saved.home, icon: 'home' as const, title: c.savedHome }] : []),
+                  ...(saved.work ? [{ p: saved.work, icon: 'pin' as const, title: c.savedWork }] : []),
+                  ...recent
+                    .filter((p) => p.id !== saved.home?.id && p.id !== saved.work?.id)
+                    .slice(0, 4)
+                    .map((p) => ({ p, icon: 'clock' as const, title: p.name })),
+                ].map(({ p, icon, title }) => (
+                  <RowButton
+                    key={`${icon}:${p.id}`}
+                    title={title}
+                    subtitle={title === p.name ? p.detail : p.name}
+                    onPress={async () => {
+                      // A Google place kept past 30 days is looked up again first.
+                      let place: Place;
+                      try {
+                        place = await resolvePlace(p, null);
+                      } catch {
+                        openSearch('dropoff');
+                        return;
+                      }
+                      setSetting('dropoff');
+                      setDropoff({ lat: place.lat, lng: place.lng });
+                      setDropoffLabel(place.name);
+                      rememberPlace(place).then(setRecent);
+                      if (pickup) setConfirming(true);
+                    }}
+                    left={
+                      <View style={styles.placeIcon}>
+                        <Icon name={icon} size={22} />
+                      </View>
+                    }
+                  />
+                ))}
+              </View>
+            )
+          )}
+
+          {showMap && (
+            <View style={{ gap: 8 }}>
+              <Body muted size={14}>
+                {setting === 'pickup' ? c.tapMapPickup : c.tapMapDropoff}
+              </Body>
+              <TripMap
+                markers={markers}
+                onTap={onTap}
+                fitKey={pickup && !dropoff ? 'pickup' : 'both'}
+                style={{ height: Math.max(220, Math.min(320, L.height * 0.42)) }}
+              />
+            </View>
+          )}
+
+          <Pressable accessibilityRole="button" onPress={toggleMap} style={styles.infoRow}>
+            <Icon name="map" size={22} color={colors.atlantic} strokeWidth={2.2} />
+            <Body size={15} style={{ flex: 1 }}>
+              {showMap ? c.dataSaverOff : c.dataSaverOn}
+            </Body>
+            <Text style={styles.link} maxFontSizeMultiplier={maxScale.button}>
+              {showMap ? c.hideMap : c.showMap}
+            </Text>
+          </Pressable>
+          <View style={styles.infoRow}>
+            <Icon name="cash" size={22} color={colors.atlantic} strokeWidth={2.2} />
+            <Body size={15} style={{ flex: 1 }}>
+              {c.payDriverDirect}
+            </Body>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
 
       <Settings open={settingsOpen} onClose={() => setSettingsOpen(false)} />
       <JoinWithCode open={codeOpen} onClose={() => setCodeOpen(false)} onFound={startJoining} />

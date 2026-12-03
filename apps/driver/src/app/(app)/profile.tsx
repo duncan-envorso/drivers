@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { KeyboardAvoidingView, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { Body, Button, Card, ErrorText, Field, Screen, TopBar, colors } from '@/components/ui';
 import { useCopy } from '@/lib/copy';
 import { useDriver } from '@/lib/driver';
@@ -77,7 +77,7 @@ export default function Profile() {
 
   return (
     <Screen bg={colors.chalk}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <TopBar title={c.yourDetails} onBack={() => router.back()} backLabel={c.back} />
         <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
           <Field label={c.fullName} value={form.fullName} onChangeText={set('fullName')} autoComplete="name" />
