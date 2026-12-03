@@ -2,14 +2,17 @@
   "expo": {
     "name": "Hamba",
     "slug": "rider",
+    "owner": "duncanm94",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "za.co.hamba.rider"
     },
     "android": {
+      "package": "za.co.hamba.rider",
       "adaptiveIcon": {
         "backgroundColor": "#FFC72C",
         "foregroundImage": "./assets/android-icon-foreground.png",

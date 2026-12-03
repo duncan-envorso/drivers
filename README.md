@@ -183,4 +183,15 @@ Everything below has a free tier. Nothing here needs a credit card except Meta, 
    The migration turns on pg_cron and pg_net and schedules the `whatsapp-trips` job; check it's listed under **Integrations → Cron**. If it isn't, turn on both extensions under **Database → Extensions** and run `select cron.schedule('whatsapp-trips', '10 seconds', 'select public.whatsapp_tick()');`.
 4. **First admin.** Create the user in Supabase (Authentication → Users → Add user), then run in the SQL editor: `update public.profiles set is_admin = true where id = (select id from auth.users where email = 'you@example.org');`
 5. **Fares.** Sign in to the dashboard, open **Fares**, add the zones and check the pricing. Nobody can book until there's at least one zone.
-6. **Apps.** Set the `EXPO_PUBLIC_*` variables in `apps/driver` and `apps/rider` and build each with EAS (`npx eas build -p android`).
+6. **Apps.** Each app is its own EAS project, so always run EAS from `apps/rider` or `apps/driver`, never the repo root (the root has no app, and a build there fails at *Bundle JavaScript*). Each app's `eas.json` has a `preview` profile (an APK you can install straight on a phone) and a `production` profile (an app bundle for the Play Store). `EXPO_PUBLIC_API_URL` is set in `eas.json`; the Supabase values live on EAS, because `.env` files aren't uploaded. Once per app:
+
+   ```sh
+   cd apps/rider            # then the same in apps/driver
+   npx eas-cli@latest init  # links the app to its EAS project
+   npx eas-cli@latest env:set --name EXPO_PUBLIC_SUPABASE_URL --value https://<ref>.supabase.co \
+     --visibility plaintext --environment preview --environment production --non-interactive
+   npx eas-cli@latest env:set --name EXPO_PUBLIC_SUPABASE_ANON_KEY --value <anon key> \
+     --visibility plaintext --environment preview --environment production --non-interactive
+   ```
+
+   Then build with `npx eas-cli@latest build -p android --profile preview`. Only the public anon key goes in the apps; never put the service role key there.
