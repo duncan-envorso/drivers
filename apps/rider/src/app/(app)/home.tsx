@@ -502,6 +502,9 @@ export default function Home() {
                   <Badge tone="ok">{c.fixedPrice}</Badge>
                 </View>
                 {cheaper && quote && <Body bold>{c.insteadOf(formatRand(quote.fare_cents))}</Body>}
+                {!cheaper && quote.hotspot && (
+                  <Body bold>{c.hotspotPrice(formatRand(quote.hotspot.off_cents), quote.hotspot.name)}</Body>
+                )}
                 <Body color={colors.ink2}>
                   {c.wontChange}
                   {quote.time_band === 'night' ? ` ${c.nightRate}` : quote.time_band === 'peak' ? ` ${c.busyRate}` : ''}

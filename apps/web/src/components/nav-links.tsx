@@ -7,6 +7,7 @@ const SECTIONS = [
   { href: '/drivers', label: 'Drivers' },
   { href: '/trips', label: 'Trips' },
   { href: '/fares', label: 'Fares & areas' },
+  { href: '/hotspots', label: 'Hotspots' },
 ];
 
 /** The dashboard sections, with the current one in yellow. */

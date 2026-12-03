@@ -303,6 +303,21 @@ describe('WhatsApp ride chat', () => {
     expect(r.replies[0]!.kind === 'buttons' && r.replies[0]!.body).toContain(CHAT_COPY.en.driveBack('R46'));
   });
 
+  it('says when a hotspot made it cheaper', async () => {
+    const deps = fakeDeps({
+      quote: vi.fn(async () => ({ ...QUOTE, fare_cents: 1700, hotspot: { name: 'Shoprite', off_cents: 800 } })),
+    });
+    const conv = fresh({
+      state: 'passengers',
+      data: { pickup: { lat: 1, lng: 2, name: 'Shoprite' }, dropoff: { lat: 3, lng: 4, name: 'Home' } },
+    });
+    const r = await handleMessage(conv, text('1'), { profileName: null }, deps, NOW);
+    expect(r.conversation.state).toBe('confirm');
+    const body = r.replies[0]!.kind === 'buttons' ? r.replies[0]!.body : '';
+    expect(body).toContain('*R17*');
+    expect(body).toContain(CHAT_COPY.en.hotspotPrice('R8', 'Shoprite'));
+  });
+
   it('shows the new price when it changed before booking', async () => {
     const requestTrip = vi.fn(async () => {
       throw new TripError('The fare is now R50', 'fare_changed');
