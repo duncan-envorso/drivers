@@ -2,7 +2,7 @@ import { fareCents, formatRand, hoursText, returnCents, sharePlan, shareWithinCa
 import { createClient } from '@/lib/supabase/server';
 import { SectionBoundary } from '@/components/section-boundary';
 import type { AdminZone } from '@/lib/trips';
-import { saveLongTrips, savePricing, saveSharing, saveZonePricing } from './actions';
+import { saveFilling, saveLongTrips, savePricing, saveSharing, saveZonePricing } from './actions';
 import { ZoneEditor } from './zone-editor';
 
 const randsText = (cents: number | null | undefined) =>
@@ -322,6 +322,45 @@ export default async function FaresPage({
             </tbody>
           </table>
         </div>
+      </section>
+
+      <section className="card">
+        <h2>Filling cars at hotspots</h2>
+        <p className="muted">
+          A driver parked at a hotspot while it&apos;s on can tap &ldquo;Fill my car&rdquo; and open seats. Riders who
+          ask for a ride near the car (inside the hotspot, within 1 km) book at the ride-alone price as usual, then get
+          asked: &ldquo;Wait for others and pay at most R&nbsp;X?&rdquo; X is the cap above ({sharing.share_cap_pct}% of
+          riding alone), even if nobody else books. As seats fill, everyone&apos;s price follows the shared split and only
+          goes down. The car leaves as soon as it&apos;s full, after the wait below, or when the driver taps &ldquo;Leave
+          now&rdquo;. A driver filling their car gets no other requests.
+        </p>
+        <form action={saveFilling} className="pricing-form">
+          <label className="full check">
+            <input type="checkbox" name="fill_enabled" defaultChecked={raw.fill_enabled as unknown as boolean} /> Drivers
+            can fill their cars at hotspots
+          </label>
+          <label>
+            Leave after the first booking (minutes)
+            <input name="fill_wait_minutes" defaultValue={Number(raw.fill_wait_minutes)} inputMode="numeric" required />
+          </label>
+          <label>
+            Stop filling if nobody books (minutes)
+            <input name="fill_empty_minutes" defaultValue={Number(raw.fill_empty_minutes)} inputMode="numeric" required />
+          </label>
+          <label>
+            Extra for riding alone next to a filling car (%)
+            <input name="fill_alone_pct" defaultValue={Number(raw.fill_alone_pct)} inputMode="numeric" required />
+          </label>
+          <p className="muted small full">
+            The extra is added to the ride-alone price only while a car with free seats is filling at the rider&apos;s
+            pickup. 0 means riding alone costs what it always does, and waiting is the cheaper choice.
+          </p>
+          <p className="full">
+            <button className="primary" type="submit">
+              Save filling cars
+            </button>
+          </p>
+        </form>
       </section>
 
       <section className="card">
