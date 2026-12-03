@@ -1,4 +1,4 @@
-import { complianceMessage, documentText, driverStatusText, formatRand } from '@drivers/shared';
+import { clockTime, complianceMessage, documentText, driverStatusText, formatRand } from '@drivers/shared';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -19,6 +19,7 @@ import {
   Plate,
   RowButton,
   Screen,
+  Stepper,
   colors,
   fonts,
   maxScale,
@@ -31,6 +32,79 @@ import { setOnline, todayStats, useDriver } from '@/lib/driver';
 import { stateLabel } from '@/lib/labels';
 import { useLang } from '@/lib/lang';
 import { supabase } from '@/lib/supabase';
+
+/** Filling the car at a hotspot: the offer to start, or the car being filled. */
+function FillCard() {
+  const c = useCopy();
+  const errorText = useErrorText();
+  const { current, startFill, leaveNow, stopFill } = useDispatch();
+  const fill = current?.fill ?? null;
+  const hotspot = current?.hotspot ?? null;
+  const [seats, setSeats] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function run(action: () => Promise<void>) {
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (fill) {
+    return (
+      <Card tint={colors.highlight} style={{ gap: 10 }}>
+        <Heading size={20}>{c.fillingAt(fill.hotspot)}</Heading>
+        <Big size={32}>{c.seatsBooked(fill.seats_used, fill.seats)}</Big>
+        <Body>{fill.leave_by ? c.leavesAt(clockTime(fill.leave_by)) : c.nobodyYet(clockTime(fill.fill_until))}</Body>
+        {fill.riders.map((r, i) => (
+          <Body key={i} size={15}>
+            {r.first_name}
+            {r.passengers > 1 ? ` +${r.passengers - 1}` : ''} → {r.to_zone} · {formatRand(r.fare_cents)}
+          </Body>
+        ))}
+        {fill.riders.length > 0 && <Body bold>{c.fillTotal(formatRand(fill.total_cents))}</Body>}
+        <Body muted size={14}>
+          {c.noOffersWhileFilling}
+        </Body>
+        <ErrorText>{error}</ErrorText>
+        {fill.seats_used > 0 ? (
+          <Button title={c.leaveNow} variant="dark" onPress={() => run(leaveNow)} loading={busy} />
+        ) : (
+          <Button title={c.stopFilling} variant="outline" onPress={() => run(stopFill)} loading={busy} />
+        )}
+      </Card>
+    );
+  }
+  if (!hotspot) return null;
+  const n = seats ?? hotspot.default_seats;
+  return (
+    <Card tint={colors.highlight} style={{ gap: 10 }}>
+      <Heading size={20}>{c.atHotspot(hotspot.name)}</Heading>
+      <Body>{c.fillBody}</Body>
+      <View style={styles.between}>
+        <Body bold style={{ flex: 1 }}>
+          {c.seatsToFill}
+        </Body>
+        <Stepper
+          value={n}
+          min={1}
+          max={hotspot.max_seats}
+          onChange={setSeats}
+          lessLabel={c.fewerSeats}
+          moreLabel={c.moreSeats}
+        />
+      </View>
+      <ErrorText>{error}</ErrorText>
+      <Button title={c.fillMyCar} variant="dark" onPress={() => run(() => startFill(n))} loading={busy} />
+    </Card>
+  );
+}
 
 const STATUS_TONE: Record<string, Tone> = {
   approved: 'ok',
@@ -185,6 +259,8 @@ export default function Home() {
         )}
         <ErrorText>{toggleError}</ErrorText>
         <ErrorText>{isOnline ? locationText : null}</ErrorText>
+
+        {isOnline && !trip && <FillCard />}
 
         {trip && (
           <RowButton

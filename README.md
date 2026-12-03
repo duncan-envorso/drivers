@@ -91,6 +91,16 @@ Several riders picked up at the same place (say four leaving the gym) ride toget
 4. **Dispatch.** Each rider has their own trip, fare, tracking link and WhatsApp updates; the trips point at one `shared_rides` row. Dispatch offers only the first rider's trip, showing the driver every stop and the total. Accepting it accepts everyone; *I've arrived* and *Start trip* move everyone together; the driver can mark one rider as not here and the others still ride. Each drop-off is completed on its own, with how that rider paid, and the driver app moves on to the next stop. The car's position is broadcast on every rider's trip channel and its trail kept on every rider's trip.
 5. **Settings** are on the dashboard's **Fares** page under *Shared rides*: on or off, the charge per extra stop, the smallest share, the cap as a percentage of riding alone, the most people in one ride (4) and the wait for strangers. The trips page marks shared trips with their code and what the rider would have paid alone.
 
+### Filling cars at hotspots
+
+A driver waiting at a hotspot can fill their car, like a taxi at a rank (`fill_rides` migration).
+
+1. **The driver.** Online, free and parked inside an active hotspot, the driver app shows *You're at Shoprite* with a seat count (up to the car's seats) and *Fill my car*. While filling they get no other requests, and see each booking, where each rider is going, and when they'll leave. *Leave now* takes whoever has booked; *Stop filling* closes an empty car.
+2. **The rider.** Riders near the car (inside the hotspot and within 1 km) see *Rides filling up near you* on the app's home screen, or send `RIDES` (`RITTE`) on WhatsApp with a pin. They book as usual at the ride-alone price, then are asked: *Wait for others and pay at most R X?* X is the shared-ride cap (80% of riding alone, from the car's spot), even if nobody else books. They either wait in the car's slot or ride alone now. Before booking they see the hotspot, seats left and time only; once booked, the driver, car, plate and the other riders' first names.
+3. **Leaving.** As soon as every seat is booked, 15 minutes after the first booking (a setting), or when the driver taps *Leave now*. Every rider's trip goes straight to *Your driver is here* ("Your car is leaving, go to it now" on WhatsApp). From there it's a normal shared ride: the driver can mark someone as not here, starts the trip, and drops each rider off. A car nobody books within 30 minutes (a setting) stops filling.
+4. **Prices** follow the shared split on the hotspot's discounted base and only ever go down as seats fill. A slot is only offered if everyone stays under the cap. Riding alone next to a filling car can cost extra (a setting, 0% to start with).
+5. **Settings** are on **Fares** under *Filling cars at hotspots*; the **Trips** page lists cars filling now. A `fill-rides` pg_cron job (every 15 seconds) sends cars off on time when nobody has the app open; if it isn't listed under **Integrations → Cron**, run `select cron.schedule('fill-rides', '15 seconds', 'select public.fill_tick()');`.
+
 ## Booking on WhatsApp
 
 A rider sends *Hi* to the Hamba number and books in the chat. No app, no download, and nothing for us to pay: Meta doesn't charge for replies inside the 24 hours after a rider's message.

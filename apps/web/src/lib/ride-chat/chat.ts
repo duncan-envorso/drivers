@@ -17,6 +17,7 @@
  * price after 10.
  */
 import {
+  clockTime,
   cleanQuery,
   formatDistance,
   formatRand,
@@ -27,6 +28,8 @@ import {
   savingPercent,
   isRiderShare,
   type FareQuote,
+  type FillNearby,
+  type FillOffer,
   type QuoteHotspot,
   type SharedQuote,
   type SharedRideInvite,
@@ -39,7 +42,7 @@ import {
   type Trip,
   type TripStatus,
 } from '@drivers/shared';
-import { CANCEL_WORDS, CHAT_COPY, GREETINGS, joinCode } from './copy';
+import { CANCEL_WORDS, CHAT_COPY, GREETINGS, RIDES_WORDS, joinCode } from './copy';
 import type { ListRow, Outgoing, ReplyButton } from './messages';
 import { activeTripMessage, replyId } from './trip-messages';
 import type { IncomingContent } from '../whatsapp';
@@ -52,7 +55,9 @@ export type ChatState =
   | 'dropoff_pick'
   | 'passengers'
   | 'confirm'
-  | 'share_confirm';
+  | 'share_confirm'
+  | 'fill_confirm'
+  | 'rides_pick';
 
 export interface Spot extends LatLng {
   name: string;
@@ -72,7 +77,17 @@ export interface ChatData {
     return_cents?: number;
     /** The hotspot that made it cheaper, already taken off fare_cents. */
     hotspot?: QuoteHotspot;
+    /** The extra for riding alone now while a car fills here, included in fare_cents. */
+    alone_extra_cents?: number;
+    /** A car filling at the pickup: asked about after Book. */
+    fill?: FillOffer;
   };
+  /** How the rider chose to pay, while they're asked whether to wait in a filling car. */
+  method?: PaymentMethod;
+  /** Looking at cars filling near a pin (RIDES): the pin answers that, not a booking. */
+  ridesOnly?: boolean;
+  /** The cars listed for RIDES. */
+  rides?: FillNearby[];
   /** The last search's results, for the list the rider picks from. */
   results?: PlaceSuggestion[];
   query?: string;
@@ -168,6 +183,13 @@ export interface ChatDeps {
       mode: ShareMode;
       rideId: string | null;
     },
+  ): Promise<Trip>;
+  /** Cars filling at a hotspot near a point. */
+  fillRidesNear(riderId: string, at: LatLng): Promise<FillNearby[]>;
+  /** Books a slot in a filling car at the most the rider agreed to. */
+  bookFillSlot(
+    riderId: string,
+    b: { rideId: string; dropoff: Spot; needsCard: boolean; quotedFareCents: number; passengers: number },
   ): Promise<Trip>;
   /** The rider's active trip, or one that ended in the last hour. */
   currentTrip(riderId: string): Promise<Trip | null>;
@@ -315,6 +337,8 @@ export async function handleMessage(
         prefix,
         body,
         q.hotspot ? t().hotspotPrice(formatRand(q.hotspot.off_cents), q.hotspot.name) : null,
+        q.fill ? t().fillLine(q.fill.hotspot, formatRand(q.fill.fare_cents)) : null,
+        q.fill && q.alone_extra_cents ? t().aloneExtra(formatRand(q.alone_extra_cents)) : null,
         q.return_cents ? t().driveBack(formatRand(q.return_cents)) : null,
         q.distance_source === 'estimate' ? t().estimate : null,
       ]
@@ -334,8 +358,75 @@ export async function handleMessage(
       road_m: roadM,
       return_cents: q.return_cents || undefined,
       hotspot: q.hotspot || undefined,
+      alone_extra_cents: q.alone_extra_cents || undefined,
+      fill: q.fill || undefined,
     };
   };
+
+  /** After Book, when a car is filling here: wait and pay at most R X, or ride alone now. */
+  const fillAskMessage = (prefix?: string) => {
+    const q = data.quote!;
+    const f = q.fill!;
+    state = 'fill_confirm';
+    replies.push({
+      kind: 'buttons',
+      body: [
+        prefix,
+        t().fillAsk({
+          most: formatRand(f.fare_cents),
+          place: f.hotspot,
+          left: t().seatsLeft(f.seats_left, f.seats),
+          time: clockTime(f.leave_by),
+        }),
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+      footer: t().quoteExpires,
+      buttons: [
+        { id: id('fwait'), title: t().fillWait(formatRand(f.fare_cents)) },
+        { id: id('falone'), title: t().fillAlone(formatRand(q.fare_cents)) },
+        { id: id('stop'), title: t().cancel },
+      ],
+    });
+  };
+
+  /** RIDES: cars filling near the pin, to pick from. */
+  const showRides = async (spot: Spot) => {
+    delete data.ridesOnly;
+    const rides = await deps.fillRidesNear(conv.riderId, spot);
+    if (rides.length === 0) return askDropoff(`${t().pickupSet(spot.name)}\n\n${t().noRides}`);
+    data.rides = rides;
+    state = 'rides_pick';
+    replies.push({
+      kind: 'list',
+      body: t().ridesList(spot.name),
+      button: t().choose,
+      rows: [
+        ...rides.map((r, i) => ({
+          id: id('fslot', String(i)),
+          title: r.hotspot.slice(0, 24),
+          description: t()
+            .ridesRow(t().seatsLeft(r.seats_left, r.seats), clockTime(r.leave_by), formatDistance(r.away_m))
+            .slice(0, 72),
+        })),
+        { id: id('fown'), title: t().ridesOwn, description: t().ridesOwnDetail },
+      ],
+    });
+  };
+
+  const startRides = async () => {
+    const trip = await activeTrip();
+    if (trip) {
+      resetBooking();
+      say(t().alreadyBooked);
+      showTrip(trip);
+      return;
+    }
+    data = { lastRoute: data.lastRoute, session: deps.newSession(), ridesOnly: true };
+    state = 'pickup';
+    replies.push({ kind: 'location_request', body: t().ridesAsk });
+  };
+
 
   const minutesText = (seconds: number) =>
     lang === 'af' ? `${Math.max(1, Math.round(seconds / 60))} minute` : `${Math.max(1, Math.round(seconds / 60))} minutes`;
@@ -481,6 +572,7 @@ export async function handleMessage(
     delete data.googleAsked;
     if (which === 'pickup') {
       data.pickup = spot;
+      if (data.ridesOnly) return showRides(spot);
       const set = t().pickupSet(spot.name);
       if (!data.dropoff) return askDropoff(set);
       if (!data.passengers) return askPassengers(set);
@@ -562,9 +654,13 @@ export async function handleMessage(
     askPickup();
   };
 
-  const book = async (method: PaymentMethod) => {
+  const book = async (method: PaymentMethod, alone = false) => {
     const { pickup, dropoff, quote } = data;
     if (!pickup || !dropoff || !quote) return startBooking();
+    if (quote.fill && !alone) {
+      data.method = method;
+      return fillAskMessage();
+    }
     const passengers = data.passengers ?? 1;
     try {
       const trip = await deps.requestTrip(conv.riderId, {
@@ -599,7 +695,54 @@ export async function handleMessage(
     }
   };
 
+  /** Waits in the filling car, at the most the rider was shown. */
+  const bookFill = async () => {
+    const { dropoff, quote } = data;
+    const f = quote?.fill;
+    if (!dropoff || !quote || !f) return startBooking();
+    const method = data.method ?? 'cash';
+    try {
+      const trip = await deps.bookFillSlot(conv.riderId, {
+        rideId: f.ride_id,
+        dropoff,
+        needsCard: method === 'card',
+        quotedFareCents: f.fare_cents,
+        passengers: data.passengers ?? 1,
+      });
+      if (data.pickup) data.lastRoute = { pickup: data.pickup, dropoff, passengers: data.passengers ?? 1 };
+      resetBooking();
+      const fill = isRiderShare(trip.shared) ? trip.shared.fill : undefined;
+      const v = fill?.driver?.vehicle;
+      replies.push({
+        kind: 'buttons',
+        body: t().fillBooked({
+          place: fill?.hotspot ?? f.hotspot,
+          most: formatRand(trip.fare_cents),
+          time: fill?.leave_by ? clockTime(fill.leave_by) : null,
+          name: fill?.driver?.first_name ?? '',
+          car: v ? [v.colour, v.make, v.model].filter(Boolean).join(' ') : null,
+          plate: v?.registration ?? '',
+        }),
+        buttons: [{ id: replyId('cancel_trip', version, trip.id), title: t().cancelRide }],
+      });
+    } catch (err) {
+      const hint = err instanceof TripError ? err.hint : null;
+      if (hint === 'active_trip') {
+        resetBooking();
+        const trip = await activeTrip();
+        say(t().alreadyBooked);
+        if (trip) showTrip(trip);
+        return;
+      }
+      if (hint === 'fare_changed' || hint?.startsWith('share_')) return doQuote(t().fillGone);
+      if (!(err instanceof TripError)) console.error('WhatsApp slot booking failed', err);
+      say(t().bookingFailed);
+      fillAskMessage();
+    }
+  };
+
   const bookShared = async (method: PaymentMethod) => {
+
     const { pickup, dropoff, quote, share, join } = data;
     if (!pickup || !dropoff || !quote || !share) return startBooking();
     const passengers = data.passengers ?? 1;
@@ -776,6 +919,12 @@ export async function handleMessage(
       case 'share_confirm':
         if (data.join && data.share && data.quote) return joinQuoteMessage(prefix);
         return offerShare(prefix);
+      case 'fill_confirm':
+        if (data.quote?.fill && data.pickup && data.dropoff) return fillAskMessage(prefix);
+        return doQuote(prefix);
+      case 'rides_pick':
+        if (data.pickup) return showRides(data.pickup);
+        return startRides();
       default:
         return menu(prefix);
     }
@@ -795,6 +944,8 @@ export async function handleMessage(
 
   if (code) {
     await joinWithCode(code);
+  } else if (c.type === 'text' && RIDES_WORDS.has(word)) {
+    await startRides();
   } else if (c.type === 'text' && GREETINGS.has(word)) {
     await menu(timedOut ? t().timedOut : undefined);
   } else if (c.type === 'text' && CANCEL_WORDS.has(word)) {
@@ -851,6 +1002,18 @@ export async function handleMessage(
     } else if (r.action === 'alone' && state === 'share_confirm') {
       delete data.share;
       await doQuote();
+    } else if (r.action === 'fwait' && state === 'fill_confirm') {
+      await bookFill();
+    } else if (r.action === 'falone' && state === 'fill_confirm') {
+      await book(data.method ?? 'cash', true);
+    } else if (r.action === 'fslot' && state === 'rides_pick') {
+      const ride = data.rides?.[Number(r.arg)];
+      delete data.rides;
+      if (!ride) await reprompt();
+      else askDropoff(t().slotPicked(ride.hotspot));
+    } else if (r.action === 'fown' && state === 'rides_pick') {
+      delete data.rides;
+      askDropoff();
     } else if (r.action === 'sconfirm' && state === 'share_confirm') {
       await bookShared(r.arg === 'card' ? 'card' : 'cash');
     } else {
@@ -882,7 +1045,11 @@ export async function handleMessage(
   }
 
   const minutes =
-    state === 'idle' ? null : state === 'confirm' || state === 'share_confirm' ? QUOTE_MINUTES : BOOKING_MINUTES;
+    state === 'idle'
+      ? null
+      : state === 'confirm' || state === 'share_confirm' || state === 'fill_confirm'
+        ? QUOTE_MINUTES
+        : BOOKING_MINUTES;
   return {
     conversation: {
       ...conv,

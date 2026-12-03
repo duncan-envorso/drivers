@@ -1,4 +1,5 @@
 import {
+  clockTime,
   distanceMetres,
   etaMinutes,
   formatDistance,
@@ -147,6 +148,56 @@ export default function TripScreen() {
   }
 
   // ---------------------------------------------------------------------------
+  // A slot in a car filling at a hotspot
+  const fill = share?.fill;
+  if (trip.status === 'searching' && share && fill) {
+    const used = share.max_seats - share.seats_left;
+    const fillDriver = fill.driver ?? null;
+    const fillCar = fillDriver?.vehicle
+      ? [fillDriver.vehicle.colour, fillDriver.vehicle.make, fillDriver.vehicle.model].filter(Boolean).join(' ')
+      : '';
+    return (
+      <Screen bg={colors.yellow}>
+        <ScrollView contentContainerStyle={[styles.page, pad]}>
+          <Body bold>
+            {trip.from_zone} → {trip.to_zone}
+          </Body>
+          <Display size={32}>{c.fillWaiting}</Display>
+          <Big size={44}>{c.fillBooked(used, fill.seats)}</Big>
+          {fill.leave_by && (
+            <Countdown until={fill.leave_by}>
+              {(left) => <Body size={18}>{c.fillLeavesIn(clockTime(fill.leave_by!), left)}</Body>}
+            </Countdown>
+          )}
+          <Card style={{ gap: 10 }}>
+            {fillDriver && (
+              <View style={styles.inline}>
+                <Avatar name={fillDriver.first_name} size={52} />
+                <View style={{ flex: 1 }}>
+                  <Heading size={20}>{fillDriver.first_name}</Heading>
+                  {!!fillCar && <Body size={15}>{fillCar}</Body>}
+                </View>
+              </View>
+            )}
+            {fillDriver?.vehicle && <Plate size={32}>{fillDriver.vehicle.registration}</Plate>}
+            <Body>{c.fillGoToCar(fill.hotspot)}</Body>
+          </Card>
+          <Card tint={colors.sand} style={{ gap: 6 }}>
+            <Label>{c.yourShare}</Label>
+            <Big size={44}>{fare}</Big>
+            <Body color={colors.ink2}>{c.fillAtMost(fare)}</Body>
+          </Card>
+          {sharedCard}
+          <ErrorText>{actionError}</ErrorText>
+        </ScrollView>
+        <View style={[styles.footer, pad]}>
+          <Button title={c.leaveRide} variant="quiet" onPress={confirmCancel} disabled={busy} />
+        </View>
+      </Screen>
+    );
+  }
+
+  // ---------------------------------------------------------------------------
   // A shared ride waiting for others to join
   if (trip.status === 'searching' && share?.status === 'gathering') {
     return (
@@ -244,7 +295,7 @@ export default function TripScreen() {
           </Display>
           {here ? (
             <Body size={18} color={colors.chalk}>
-              {c.checkPlateNow}
+              {share?.fill ? `${c.fillLeaving} ${c.checkPlateNow}` : c.checkPlateNow}
             </Body>
           ) : (
             <View style={styles.etaRow}>
