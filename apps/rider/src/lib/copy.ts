@@ -87,6 +87,7 @@ const en = {
   nightRate: 'Night rate.',
   busyRate: 'Busy-time rate.',
   forPeople: (n: number) => `For ${n} people.`,
+  driveBack: (amount: string) => `Includes ${amount} for the driver’s empty drive back.`,
   estimateNote: 'Distance is a best guess right now.',
   peopleRiding: 'People riding',
   fewer: 'One fewer person',
@@ -111,7 +112,9 @@ const en = {
   notThereYetPickup: 'We don’t pick up there yet',
   notThereYetDropoff: (place: string | null) => (place ? `We don’t go to ${place} yet` : 'We don’t go there yet'),
   growing: 'We’re starting in Atlantis and growing street by street. Sorry we can’t take you there today.',
-  whereWeGo: 'Where we go right now',
+  whereWeGo: 'Where we pick up right now',
+  tooFar: 'That’s further than we go',
+  tooFarBody: 'Drivers can take you out of Atlantis, but not that far. Choose a drop-off closer by.',
   chooseAnother: 'Choose another place',
 
   // Trip
@@ -293,6 +296,7 @@ const af: Copy = {
   nightRate: 'Nagtarief.',
   busyRate: 'Besige-tyd-tarief.',
   forPeople: (n) => `Vir ${n} mense.`,
+  driveBack: (amount) => `Sluit ${amount} in vir die driver se leë rit terug.`,
   estimateNote: 'Die afstand is nou ʼn skatting.',
   peopleRiding: 'Mense wat ry',
   fewer: 'Een minder',
@@ -316,7 +320,9 @@ const af: Copy = {
   notThereYetPickup: 'Ons laai nog nie daar op nie',
   notThereYetDropoff: (place) => (place ? `Ons ry nog nie na ${place} nie` : 'Ons ry nog nie daarheen nie'),
   growing: 'Ons begin in Atlantis en groei straat vir straat. Jammer, ons kan jou nie vandag daarheen vat nie.',
-  whereWeGo: 'Waar ons nou ry',
+  whereWeGo: 'Waar ons nou oplaai',
+  tooFar: 'Dis verder as wat ons ry',
+  tooFarBody: 'Drivers kan jou uit Atlantis uit vat, maar nie so ver nie. Kies ʼn aflaaiplek wat nader is.',
   chooseAnother: 'Kies ʼn ander plek',
 
   finding: 'Ons soek ʼn driver naby jou',

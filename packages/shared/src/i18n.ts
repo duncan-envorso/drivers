@@ -37,6 +37,7 @@ const DRIVER_STATUS_AF: Record<TripStatus, string> = {
 const TRIP_ERRORS_AF: Record<string, string> = {
   outside_area_pickup: 'Ons laai nog nie daar op nie. Skuif die oplaaiplek binne een van ons areas.',
   outside_area_dropoff: 'Ons laai nog nie daar af nie. Kies ʼn aflaaiplek binne een van ons areas.',
+  trip_too_long: 'Dis verder as wat ons ry. Kies ʼn aflaaiplek wat nader is.',
   fare_changed: 'Die prys het verander. Kyk na die nuwe prys en bespreek weer.',
   passengers: 'ʼn Rit vat 1 tot 7 mense.',
   active_trip: 'Jy het klaar ʼn rit bespreek.',

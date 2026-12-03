@@ -49,7 +49,12 @@ export interface Trip {
   dropoff: LatLng;
   dropoff_note: string | null;
   from_zone: string;
+  /** The drop-off's zone, or for one outside every zone the rider's note or "Outside our area". */
   to_zone: string;
+  /** The drop-off is outside every zone. Missing on servers from before drop-offs could be. */
+  outside_area?: boolean;
+  /** The charge for the driver's empty drive back, included in fare_cents; null when none. */
+  return_cents?: number | null;
   cancel_reason: string | null;
   cancelled_by_rider: boolean | null;
   requested_at: string;
@@ -131,6 +136,7 @@ export interface DriverShareStop {
   dropoff_note: string | null;
   pickup_note: string | null;
   to_zone: string;
+  outside_area?: boolean;
   stop: number | null;
 }
 
@@ -222,6 +228,10 @@ export interface FareQuote {
   time_band: TimeBand | null;
   multiplier: number;
   fare_cents: number;
+  /** The drop-off is outside every zone. */
+  outside_area?: boolean;
+  /** The charge for the driver's empty drive back, included in fare_cents. */
+  return_cents?: number;
 }
 
 /** R40, or R42.50 when there are cents. */
@@ -341,6 +351,7 @@ export const DRIVER_STATUS_TEXT: Record<TripStatus, string> = {
 export const TRIP_ERROR_MESSAGES: Record<string, string> = {
   outside_area_pickup: "We don't pick up there yet. Move the pickup pin into one of our areas.",
   outside_area_dropoff: "We don't drop off there yet. Choose a drop-off inside one of our areas.",
+  trip_too_long: "That's further than we go. Choose a drop-off closer by.",
   fare_changed: 'The price has changed since you looked. Check the new price and book again.',
   passengers: 'A ride takes 1 to 7 passengers.',
   active_trip: 'You already have a trip booked.',

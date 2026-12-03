@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fareCents, hoursText, roadDistanceMetres, sharePlan, shareWithinCap } from './pricing';
+import { fareCents, hoursText, returnCents, roadDistanceMetres, sharePlan, shareWithinCap } from './pricing';
 
 // The same numbers as the database tests: R10 + R5 a km, at least R15, R10 an extra passenger.
 const p = {
@@ -23,6 +23,13 @@ describe('fares', () => {
   it('adds extra passengers after the minimum', () => {
     expect(fareCents(9000, p, 3)).toBe(7500);
     expect(fareCents(1000, { ...p, min_fare_cents: 2000 }, 2, 1.2)).toBe(3000);
+  });
+
+  it('charges for the drive back at a share of the rate, to the nearest rand', () => {
+    expect(returnCents(18000, 500, 50)).toBe(4500);
+    expect(returnCents(18300, 500, 50)).toBe(4600);
+    expect(returnCents(18000, 500, 0)).toBe(0);
+    expect(returnCents(0, 500, 50)).toBe(0);
   });
 
   it('applies the night multiplier', () => {

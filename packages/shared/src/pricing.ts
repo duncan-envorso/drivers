@@ -15,6 +15,10 @@ export interface Pricing {
   night_start_hour: number;
   night_end_hour: number;
   peak_multiplier: number;
+  /** The longest trip we take, by charged distance. */
+  max_trip_km?: number;
+  /** Percent of the per-km rate charged for the empty drive back from outside our areas. 0 is off. */
+  return_pct?: number;
 }
 
 export const MAX_PASSENGERS = 7;
@@ -32,6 +36,16 @@ export function fareCents(
   const ride = Math.max(p.min_fare_cents, (p.base_fare_cents + (p.per_km_cents * distanceM) / 1000) * multiplier);
   const total = ride + p.extra_passenger_cents * (passengers - 1);
   return Math.round(total / 100) * 100;
+}
+
+/**
+ * The charge for a driver's empty drive back to our areas after a drop-off
+ * outside them: returnPct percent of the per-km rate on the distance back, to
+ * the nearest rand. Added after the minimum and not multiplied at night.
+ * Mirrors public.return_charge in the dropoff_anywhere migration.
+ */
+export function returnCents(returnM: number, perKmCents: number, returnPct: number): number {
+  return Math.round((returnM * perKmCents * returnPct) / 100 / 1000 / 100) * 100;
 }
 
 // ---------------------------------------------------------------------------

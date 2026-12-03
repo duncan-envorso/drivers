@@ -159,6 +159,23 @@ export async function saveSharing(formData: FormData) {
   back(undefined, 'Saved the shared ride settings.');
 }
 
+/** Trips that end outside our areas: the longest trip, and the charge for the drive back. */
+export async function saveLongTrips(formData: FormData) {
+  const maxKm = numberIn(formData.get('max_trip_km'), 5, 500);
+  if (maxKm === null || !Number.isInteger(maxKm)) back('The longest trip must be a whole number of km from 5 to 500.');
+  const pct = numberIn(formData.get('return_pct'), 0, 100);
+  if (pct === null || !Number.isInteger(pct)) back('The drive-back charge must be a whole percent from 0 to 100.');
+
+  const supabase = await createClient();
+  const current = await supabase.rpc('admin_fare_settings');
+  if (current.error) back(current.error.message);
+  const { error } = await supabase.rpc('admin_save_fare_settings', {
+    p: { ...(current.data as Record<string, unknown>), max_trip_km: maxKm, return_pct: pct },
+  });
+  if (error) back(error.message);
+  back(undefined, 'Saved the out-of-area trip settings.');
+}
+
 /** Each zone's own base fare, rate and minimum. Blank uses the default. */
 export async function saveZonePricing(formData: FormData) {
   const supabase = await createClient();

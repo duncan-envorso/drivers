@@ -50,8 +50,10 @@ select test.fails($$select public.wa_quote(gen_random_uuid(), -33.57, 18.49, -33
                   'Unknown rider', 'quoting needs a real rider');
 select test.fails($$select public.wa_quote('f1000000-0000-0000-0000-000000000001', -33.57, 18.49, -33.5705, 18.4905)$$,
                   'too close', 'pickup and drop-off must be apart');
-select test.fails($$select public.wa_quote('f1000000-0000-0000-0000-000000000001', -33.57, 18.49, -33.30, 18.20)$$,
-                  'don''t drop off there', 'drop-off outside every zone is refused');
+select test.eq(public.wa_quote('f1000000-0000-0000-0000-000000000001', -33.57, 18.49, -33.30, 18.20) ->> 'to_zone',
+               'Outside our area', 'a drop-off outside every zone can be quoted on WhatsApp');
+select test.fails($$select public.wa_quote('f1000000-0000-0000-0000-000000000001', -33.30, 18.20, -33.57, 18.49)$$,
+                  'pick up there', 'a pickup outside every zone is still refused on WhatsApp');
 -- 4 km road at the test pricing (R10 + R5 a km, min R15) for 2 people (R10 extra): R40.
 select test.eq((public.wa_quote('f1000000-0000-0000-0000-000000000001', -33.57, 18.49, -33.60, 18.47, 4000, 2)
                 ->> 'fare_cents')::int, 4000, 'quote for two people on WhatsApp');

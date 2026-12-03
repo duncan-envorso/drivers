@@ -276,6 +276,33 @@ describe('WhatsApp ride chat', () => {
     expect(r.replies[0]!.kind).toBe('location_request');
   });
 
+  it('asks for a closer drop-off when the trip is longer than we go', async () => {
+    const deps = fakeDeps({
+      quote: vi.fn(async () => {
+        throw new TripError('That’s further than we go', 'trip_too_long');
+      }),
+    });
+    const conv = fresh({
+      state: 'passengers',
+      data: { pickup: { lat: 1, lng: 2, name: 'Mall' }, dropoff: { lat: 3, lng: 4, name: 'Hermanus' } },
+    });
+    const r = await handleMessage(conv, text('1'), { profileName: null }, deps, NOW);
+    expect(r.conversation.state).toBe('dropoff');
+    expect(r.conversation.data.dropoff).toBeUndefined();
+    expect(r.replies[0]!.kind === 'text' && r.replies[0]!.body).toContain(CHAT_COPY.en.tooFar);
+  });
+
+  it('shows the charge for the drive back in the price', async () => {
+    const deps = fakeDeps({ quote: vi.fn(async () => ({ ...QUOTE, to_zone: 'Outside our area', fare_cents: 30000, return_cents: 4600 })) });
+    const conv = fresh({
+      state: 'passengers',
+      data: { pickup: { lat: 1, lng: 2, name: 'Mall' }, dropoff: { lat: 3, lng: 4, name: 'Cape Town station' } },
+    });
+    const r = await handleMessage(conv, text('1'), { profileName: null }, deps, NOW);
+    expect(r.conversation.state).toBe('confirm');
+    expect(r.replies[0]!.kind === 'buttons' && r.replies[0]!.body).toContain(CHAT_COPY.en.driveBack('R46'));
+  });
+
   it('shows the new price when it changed before booking', async () => {
     const requestTrip = vi.fn(async () => {
       throw new TripError('The fare is now R50', 'fare_changed');

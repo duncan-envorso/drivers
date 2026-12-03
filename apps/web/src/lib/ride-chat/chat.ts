@@ -67,6 +67,8 @@ export interface ChatData {
     distance_source: 'road' | 'estimate';
     time_band: TimeBand | null;
     road_m: number | null;
+    /** The charge for the driver's empty drive back, included in fare_cents. */
+    return_cents?: number;
   };
   /** The last search's results, for the list the rider picks from. */
   results?: PlaceSuggestion[];
@@ -304,7 +306,14 @@ export async function handleMessage(
     ];
     replies.push({
       kind: 'buttons',
-      body: [prefix, body, q.distance_source === 'estimate' ? t().estimate : null].filter(Boolean).join('\n\n'),
+      body: [
+        prefix,
+        body,
+        q.return_cents ? t().driveBack(formatRand(q.return_cents)) : null,
+        q.distance_source === 'estimate' ? t().estimate : null,
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
       footer: t().quoteExpires,
       buttons,
     });
@@ -317,6 +326,7 @@ export async function handleMessage(
       distance_source: q.distance_source,
       time_band: q.time_band,
       road_m: roadM,
+      return_cents: q.return_cents || undefined,
     };
   };
 
@@ -436,6 +446,10 @@ export async function handleMessage(
       if (hint === 'outside_area_dropoff') {
         delete data.dropoff;
         return askDropoff([prefix, t().outsideDropoff, t().pickAnotherDropoff].filter(Boolean).join('\n\n'));
+      }
+      if (hint === 'trip_too_long') {
+        delete data.dropoff;
+        return askDropoff([prefix, t().tooFar, t().pickAnotherDropoff].filter(Boolean).join('\n\n'));
       }
       if (hint === 'too_close') {
         delete data.dropoff;
@@ -571,7 +585,7 @@ export async function handleMessage(
         if (trip) showTrip(trip);
         return;
       }
-      if (hint === 'outside_area_pickup' || hint === 'outside_area_dropoff') return doQuote();
+      if (hint === 'outside_area_pickup' || hint === 'outside_area_dropoff' || hint === 'trip_too_long') return doQuote();
       if (!(err instanceof TripError)) console.error('WhatsApp booking failed', err);
       say(t().bookingFailed);
       quoteMessage();
