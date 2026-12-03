@@ -5,7 +5,7 @@
   },
   "build": {
     "base": {
-      "node": "22",
+      "node": "22.11.0",
       "corepack": true,
       "env": {
         "EXPO_PUBLIC_API_URL": "https://drivers-blue.vercel.app"
