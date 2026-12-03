@@ -1,4 +1,4 @@
-import type { FareQuote, SharedQuote, SharedRideInvite, Trip } from '@drivers/shared';
+import type { FareQuote, FillOffer, SharedQuote, SharedRideInvite, Trip } from '@drivers/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { handleMessage, parseReplyId, TripError, type ChatDeps, type Conversation } from './chat';
 import { CHAT_COPY } from './copy';
@@ -97,6 +97,46 @@ function sharedTrip(others: string[]): Trip {
   });
 }
 
+const FILL: FillOffer = {
+  ride_id: 'fill-1',
+  hotspot: 'The Rank',
+  seats: 4,
+  seats_left: 3,
+  leave_by: new Date(NOW.getTime() + 15 * 60_000).toISOString(),
+  away_m: 100,
+  fare_cents: 3600,
+  solo_cents: 4500,
+  distance_m: 4200,
+};
+
+function fillTrip(): Trip {
+  return trip({
+    fare_cents: 3600,
+    pickup_note: 'The Rank',
+    shared: {
+      ride_id: 'fill-1',
+      kind: 'fill',
+      code: '1111',
+      status: 'matched',
+      dispatch_at: NOW.toISOString(),
+      is_lead: true,
+      solo_fare_cents: 4500,
+      stop: 1,
+      stops: 1,
+      max_seats: 4,
+      seats_left: 3,
+      riders: [{ first_name: 'Wanda', passengers: 1, me: true }],
+      fill: {
+        hotspot: 'The Rank',
+        seats: 4,
+        leave_by: FILL.leave_by,
+        left_at: null,
+        driver: { first_name: 'Sipho', vehicle: { make: 'Toyota', model: 'Avanza', colour: 'White', registration: 'CA 1' } },
+      },
+    },
+  });
+}
+
 const DRIVER = {
   first_name: 'Dawid',
   accepts_card: false,
@@ -120,6 +160,8 @@ function fakeDeps(over: Partial<ChatDeps> = {}): ChatDeps {
     quoteShared: vi.fn(async () => SHARED),
     rideByCode: vi.fn(async () => INVITE),
     requestSharedTrip: vi.fn(async () => sharedTrip(['Thandi'])),
+    fillRidesNear: vi.fn(async () => []),
+    bookFillSlot: vi.fn(async () => fillTrip()),
     currentTrip: vi.fn(async () => null),
     cancelTrip: vi.fn(async () => trip({ status: 'cancelled', cancelled_by_rider: true })),
     recentTrips: vi.fn(async () => []),
@@ -316,6 +358,69 @@ describe('WhatsApp ride chat', () => {
     const body = r.replies[0]!.kind === 'buttons' ? r.replies[0]!.body : '';
     expect(body).toContain('*R17*');
     expect(body).toContain(CHAT_COPY.en.hotspotPrice('R8', 'Shoprite'));
+  });
+
+  it('offers a filling car after Book: wait and pay at most, or ride alone now', async () => {
+    const deps = fakeDeps({ quote: vi.fn(async () => ({ ...QUOTE, fill: FILL })) });
+    const conv = fresh({
+      state: 'passengers',
+      data: { pickup: { lat: 1, lng: 2, name: 'The Rank' }, dropoff: { lat: 3, lng: 4, name: 'Home' } },
+    });
+    const quoted = await handleMessage(conv, text('1'), { profileName: null }, deps, NOW);
+    const body = quoted.replies[0]!.kind === 'buttons' ? quoted.replies[0]!.body : '';
+    expect(body).toContain(CHAT_COPY.en.fillLine('The Rank', 'R36'));
+
+    const asked = await handleMessage(quoted.conversation, tap(quoted.replies, 'Book · pay card'), { profileName: null }, deps, NOW);
+    expect(deps.requestTrip).not.toHaveBeenCalled();
+    expect(asked.conversation.state).toBe('fill_confirm');
+    const ask = asked.replies[0]!;
+    expect(ask.kind === 'buttons' && ask.body).toContain('*Wait for others and pay at most R36?*');
+    expect(ask.kind === 'buttons' && ask.buttons.map((b) => b.title)).toEqual(['Wait · max R36', 'Ride alone · R45', 'Cancel']);
+
+    const waited = await handleMessage(asked.conversation, tap(asked.replies, 'Wait'), { profileName: null }, deps, NOW);
+    expect(deps.bookFillSlot).toHaveBeenCalledWith(RIDER, {
+      rideId: 'fill-1',
+      dropoff: { lat: 3, lng: 4, name: 'Home' },
+      needsCard: true,
+      quotedFareCents: 3600,
+      passengers: 1,
+    });
+    expect(waited.conversation.state).toBe('idle');
+    const booked = waited.replies[0]!;
+    expect(booked.kind === 'buttons' && booked.body).toContain('*Slot booked at The Rank.*');
+    expect(booked.kind === 'buttons' && booked.body).toContain('Sipho, White Toyota Avanza · *CA 1*');
+
+    const alone = await handleMessage(asked.conversation, tap(asked.replies, 'Ride alone'), { profileName: null }, deps, NOW);
+    expect(deps.requestTrip).toHaveBeenCalledWith(RIDER, expect.objectContaining({ needsCard: true, quotedFareCents: 4500 }));
+    expect(alone.conversation.state).toBe('idle');
+  });
+
+  it('lists cars filling near a pin for RIDES, then asks where to', async () => {
+    const nearby = [{ ride_id: 'fill-1', hotspot: 'The Rank', seats: 4, seats_left: 2, leave_by: FILL.leave_by, away_m: 300 }];
+    const deps = fakeDeps({ fillRidesNear: vi.fn(async () => nearby) });
+    const { conv, replies } = await walk(deps, [
+      () => text('RIDES'),
+      () => ({ type: 'location', lat: -33.57, lng: 18.49, name: 'Mall', address: null }),
+    ]);
+    expect(conv.state).toBe('rides_pick');
+    const list = replies[0]!;
+    expect(list.kind === 'list' && list.rows.map((r) => r.title)).toEqual(['The Rank', 'Book my own ride']);
+    expect(list.kind === 'list' && list.rows[0]!.description).toContain('2 of 4 seats left');
+    const picked = await handleMessage(conv, tap(replies, 'The Rank'), { profileName: null }, deps, NOW);
+    expect(picked.conversation.state).toBe('dropoff');
+    expect(picked.conversation.data.pickup?.name).toBe('Mall');
+
+    const none = await walk(fakeDeps(), [
+      () => text('ritte'),
+      () => ({ type: 'location', lat: -33.57, lng: 18.49, name: 'Mall', address: null }),
+    ]);
+    expect(none.conv.state).toBe('dropoff');
+    expect(none.replies[0]!.kind === 'text' && none.replies[0]!.body).toContain(CHAT_COPY.en.noRides);
+  });
+
+  it('tells a rider in a filling car when it leaves', () => {
+    const m = activeTripMessage(fillTrip(), 'en', 'https://x', 1);
+    expect(m?.kind === 'buttons' && m.body).toContain('filling up at The Rank');
   });
 
   it('shows the new price when it changed before booking', async () => {
@@ -543,12 +648,14 @@ describe('WhatsApp limits', () => {
     for (const t of Object.values(CHAT_COPY)) {
       for (const title of [t.bookRide, t.myTrips, t.otherLang, t.bookCash, t.bookCard, t.cancel, t.tryAgain, t.cancelRide,
         t.yesCancel, t.keepRide, t.justMe, t.twoPeople, t.threePlus, t.choose, t.trackRide, t.shareRide, t.shareCash,
-        t.shareCard, t.rideAlone, t.joinCash, t.joinCard]) {
+        t.shareCard, t.rideAlone, t.joinCash, t.joinCard, t.fillWait('R100'), t.fillAlone('R1000')]) {
         expect(title.length, title).toBeLessThanOrEqual(LIMITS.buttonTitle);
       }
       expect(t.searchMore.length).toBeLessThanOrEqual(LIMITS.rowTitle);
       expect(t.searchMoreDetail.length).toBeLessThanOrEqual(LIMITS.rowDescription);
       expect(t.people(7).length).toBeLessThanOrEqual(LIMITS.rowTitle);
+      expect(t.ridesOwn.length).toBeLessThanOrEqual(LIMITS.rowTitle);
+      expect(t.ridesOwnDetail.length).toBeLessThanOrEqual(LIMITS.rowDescription);
       expect(t.menuFooter.length).toBeLessThanOrEqual(LIMITS.footer);
       expect(t.cancelHint.length).toBeLessThanOrEqual(LIMITS.footer);
       expect(t.quoteExpires.length).toBeLessThanOrEqual(LIMITS.footer);
