@@ -63,6 +63,12 @@ select test.eq((select share_cents from public.share_plan(array[public.make_poin
                'one rider alone pays the solo price');
 
 -- ---------------------------------------------------------------- strangers
+-- Road distances the server worked out (/api/road-distance).
+select test.road(-33.0, 18.0, -33.0, 18.04, 4000);
+select test.road(-33.0005, 18.0003, -33.0, 18.06, 6000);
+select test.road(-33.0, 18.0, -33.0, 17.96, 4000);
+select test.road(-33.0, 18.0, -33.0, 18.05, 5000);
+select test.road(-33.0, 18.0, -33.0, 18.09, 9000);
 select test.as_user('51000000-0000-0000-0000-00000000000a');
 select test.eq(public.quote_shared_ride(-33.0, 18.0, -33.0, 18.04, 4000) ->> 'reason', 'none',
                'nobody to share with yet');
