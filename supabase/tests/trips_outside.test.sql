@@ -22,6 +22,8 @@ select test.fails($$select public.admin_save_fare_settings(public.admin_fare_set
 
 -- ---------------------------------------------------------------- quoting
 select test.as_user('e3000000-0000-0000-0000-000000000001');
+-- Road distances the server worked out (/api/road-distance).
+select test.road(-32.5, 18.5, -32.5, 18.75, 30000);
 select test.fails($$select public.quote_fare(-32.5, 18.75, -32.5, 18.5)$$, 'pick up there',
                   'a pickup outside every zone is still refused');
 create temp table q as select public.quote_fare(-32.5, 18.5, -32.5, 18.75, 30000) as v;

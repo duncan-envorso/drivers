@@ -40,3 +40,13 @@ $$;
 grant usage on schema test to authenticated;
 grant execute on all functions in schema test to authenticated;
 
+-- Saves a road distance as /api/road-distance would, from any role.
+create function test.road(p_pickup_lat double precision, p_pickup_lng double precision,
+                          p_dropoff_lat double precision, p_dropoff_lng double precision, p_m integer)
+returns void language plpgsql security definer as $$
+begin
+  if not public.save_road_distance(p_pickup_lat, p_pickup_lng, p_dropoff_lat, p_dropoff_lng, p_m) then
+    raise exception 'test.road: % m is not a believable road', p_m;
+  end if;
+end;
+$$;

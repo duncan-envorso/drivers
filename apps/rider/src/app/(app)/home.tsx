@@ -6,7 +6,6 @@ import {
   isActiveTrip,
   nameList,
   parseShareCode,
-  roadDistanceMetres,
   savingPercent,
   type FareQuote,
   type LatLng,
@@ -62,6 +61,7 @@ import {
   quoteSharedRide,
   requestSharedTrip,
   requestTrip,
+  roadDistance,
   saveName,
   sharedRideByCode,
 } from '@/lib/trips';
@@ -202,7 +202,7 @@ export default function Home() {
     setRoadM(undefined);
     if (!pickup || !dropoff) return;
     let stale = false;
-    roadDistanceMetres(pickup, dropoff).then((m) => !stale && setRoadM(m));
+    roadDistance(pickup, dropoff).then((m) => !stale && setRoadM(m));
     return () => {
       stale = true;
     };

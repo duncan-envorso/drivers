@@ -115,6 +115,9 @@ select test.eq((select h -> 'windows' -> 0 ->> 'end' from jsonb_array_elements(p
                  where h ->> 'name' = 'Shoprite'), '24:00', 'midnight at the end of a day reads 24:00');
 
 select test.as_user('e4000000-0000-0000-0000-000000000001');
+-- Road distances the server worked out (/api/road-distance).
+select test.road(-31.5, 18.5, -31.5, 18.53, 3000);
+select test.road(-31.5, 18.51, -31.5, 18.54, 3000);
 create temp table q as select public.quote_fare(-31.5, 18.5, -31.5, 18.53, 3000) as v;
 select test.eq((select (v ->> 'fare_cents')::int from q), 1700, 'the app''s quote has the hotspot price');
 select test.eq((select v -> 'hotspot' ->> 'name' from q), 'Shoprite', 'and names the hotspot');
