@@ -159,6 +159,28 @@ export async function saveSharing(formData: FormData) {
   back(undefined, 'Saved the shared ride settings.');
 }
 
+/** Filling cars at hotspots: on or off, the wait after the first booking, how long an empty car fills, and the extra for riding alone. */
+export async function saveFilling(formData: FormData) {
+  const wait = numberIn(formData.get('fill_wait_minutes'), 1, 60);
+  if (wait === null || !Number.isInteger(wait)) back('The wait after the first booking must be 1 to 60 whole minutes.');
+  const empty = numberIn(formData.get('fill_empty_minutes'), 5, 180);
+  if (empty === null || !Number.isInteger(empty)) back('How long an empty car fills must be 5 to 180 whole minutes.');
+  const alone = numberIn(formData.get('fill_alone_pct'), 0, 100);
+  if (alone === null || !Number.isInteger(alone)) back('The extra for riding alone must be a whole percent from 0 to 100.');
+
+  const supabase = await createClient();
+  const { error } = await supabase.rpc('admin_save_fill_settings', {
+    p: {
+      fill_enabled: formData.get('fill_enabled') === 'on',
+      fill_wait_minutes: wait,
+      fill_empty_minutes: empty,
+      fill_alone_pct: alone,
+    },
+  });
+  if (error) back(error.message);
+  back(undefined, 'Saved the settings for filling cars.');
+}
+
 /** Trips that end outside our areas: the longest trip, and the charge for the drive back. */
 export async function saveLongTrips(formData: FormData) {
   const maxKm = numberIn(formData.get('max_trip_km'), 5, 500);

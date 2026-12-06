@@ -6,6 +6,7 @@ import {
   phoneFromWhatsApp,
   roadDistanceMetres,
   type FareQuote,
+  type FillNearby,
   type Lang,
   type Place,
   type PlaceSuggestion,
@@ -141,6 +142,19 @@ export function chatDeps(db: SupabaseClient, origin: string): ChatDeps {
         p_passengers: b.passengers,
         p_mode: b.mode,
         p_ride_id: b.rideId,
+      }),
+    fillRidesNear: (riderId, at) =>
+      rpc<FillNearby[]>(db, 'wa_fill_rides_near', { p_rider: riderId, p_lat: at.lat, p_lng: at.lng }),
+    bookFillSlot: (riderId, b) =>
+      rpc<Trip>(db, 'wa_book_fill_slot', {
+        p_rider: riderId,
+        p_ride_id: b.rideId,
+        p_dropoff_lat: b.dropoff.lat,
+        p_dropoff_lng: b.dropoff.lng,
+        p_dropoff_note: b.dropoff.name,
+        p_needs_card: b.needsCard,
+        p_quoted_fare_cents: b.quotedFareCents,
+        p_passengers: b.passengers,
       }),
     currentTrip: (riderId) => rpc<Trip | null>(db, 'wa_current_trip', { p_rider: riderId }),
     cancelTrip: (riderId, tripId) => rpc<Trip>(db, 'wa_cancel_trip', { p_rider: riderId, p_trip_id: tripId }),
