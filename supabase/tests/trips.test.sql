@@ -74,27 +74,41 @@ select test.eq((public.admin_zones() -> 0 ->> 'area_km2')::numeric > 10, true, '
 
 -- ---------------------------------------------------------------- quotes
 select test.as_user('e1000000-0000-0000-0000-000000000001');
+-- The app's own road distance isn't believed: a rider could send a short one
+-- and pay less. Without the server's figure the fare is estimated.
+select test.eq(public.quote_fare(-34.04, 18.68, -34.04, 18.60, 7500) ->> 'distance_source', 'estimate',
+               'the app cannot lower the fare with its own road distance');
+-- Road distances the server worked out (/api/road-distance).
+select test.road(-34.04, 18.68, -34.04, 18.60, 9000);
+select test.road(-34.04, 18.60, -34.04, 18.68, 9000);
+select test.road(-34.04, 18.60, -34.04, 18.61, 1200);
+select test.eq(public.quote_fare(-34.04, 18.68, -34.04, 18.60, 7500) ->> 'distance_m', '9000',
+               'the server''s road distance is used, whatever the app sends');
+select test.eq(public.quote_fare(-34.040001, 18.680002, -34.04, 18.60) ->> 'distance_m', '9000',
+               'the server''s figure is found for points a few metres apart');
 -- East to West on a 9 km road: R10 + 9 × R5 = R55, the default pricing.
 select test.eq(public.quote_fare(-34.04, 18.68, -34.04, 18.60, 9000),
                '{"from_zone":"East","to_zone":"West","distance_m":9000,"distance_source":"road","passengers":1,"time_band":null,"multiplier":1,"fare_cents":5500,"outside_area":false,"return_cents":0}'::jsonb,
                'quote from the road distance');
 select test.eq((public.quote_fare(-34.04, 18.60, -34.04, 18.68, 9000) ->> 'fare_cents')::int, 4600,
                'the pickup zone''s own rate applies: R10 + 9 × R4');
+select test.road(-34.04, 18.68, -34.04, 18.60, 9050);
 select test.eq((public.quote_fare(-34.04, 18.68, -34.04, 18.60, 9050) ->> 'fare_cents')::int, 5500,
                'fares are rounded to the nearest rand');
+select test.road(-34.04, 18.68, -34.04, 18.60, 9000);
 select test.eq((public.quote_fare(-34.04, 18.68, -34.04, 18.60, 9000, 3) ->> 'fare_cents')::int, 7500,
                'each extra passenger adds R10');
 select test.fails($$select public.quote_fare(-34.04, 18.68, -34.04, 18.60, 9000, 8)$$, '1 to 7 passengers',
                   'at most 7 passengers');
 select test.eq((public.quote_fare(-34.04, 18.60, -34.04, 18.61, 1200) ->> 'fare_cents')::int, 3000,
                'a short trip pays the zone minimum');
-select test.eq(public.quote_fare(-34.04, 18.68, -34.04, 18.60) ->> 'distance_source', 'estimate',
+select test.eq(public.quote_fare(-34.04, 18.70, -34.04, 18.62) ->> 'distance_source', 'estimate',
                'without a road distance the fare is estimated');
-select test.eq((public.quote_fare(-34.04, 18.68, -34.04, 18.60) ->> 'distance_m')::int between 9500 and 9800, true,
+select test.eq((public.quote_fare(-34.04, 18.70, -34.04, 18.62) ->> 'distance_m')::int between 9500 and 9800, true,
                'the estimate is the straight line (7.4 km) times 1.3');
-select test.eq(public.quote_fare(-34.04, 18.68, -34.04, 18.60, 1000) ->> 'distance_source', 'estimate',
+select test.eq(public.quote_fare(-34.04, 18.70, -34.04, 18.62, 1000) ->> 'distance_source', 'estimate',
                'a road shorter than the straight line is not believed');
-select test.eq(public.quote_fare(-34.04, 18.68, -34.04, 18.60, 500000) ->> 'distance_source', 'estimate',
+select test.eq(public.quote_fare(-34.04, 18.70, -34.04, 18.62, 500000) ->> 'distance_source', 'estimate',
                'an absurdly long road is not believed');
 
 -- Night and peak, checked at fixed times (Cape Town is UTC+2).

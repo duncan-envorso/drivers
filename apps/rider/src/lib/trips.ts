@@ -43,9 +43,35 @@ export async function activeAreaNames(): Promise<string[]> {
   return (data ?? []).map((z: { name: string }) => z.name);
 }
 
+const apiBase = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:3000';
+
 /**
- * The price for a trip. roadDistanceM comes from roadDistanceMetres(); when
- * it's null the database estimates the distance from the straight line.
+ * The road distance for a trip, worked out and saved by our server, which
+ * prices the trip from its own figure. Null when routing is down or the rider
+ * is offline: the database then estimates from the straight line.
+ */
+export async function roadDistance(pickup: LatLng, dropoff: LatLng): Promise<number | null> {
+  try {
+    const { data } = await supabase.auth.getSession();
+    const token = data.session?.access_token;
+    if (!token) return null;
+    const res = await fetch(`${apiBase}/api/road-distance`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ pickup: { lat: pickup.lat, lng: pickup.lng }, dropoff: { lat: dropoff.lat, lng: dropoff.lng } }),
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { distance_m?: unknown };
+    return typeof body.distance_m === 'number' ? body.distance_m : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The price for a trip. roadDistanceM comes from roadDistance(); the database
+ * uses the figure our server saved for the trip, not this one, and estimates
+ * from the straight line when there's none.
  */
 export async function quoteFare(
   pickup: LatLng,
