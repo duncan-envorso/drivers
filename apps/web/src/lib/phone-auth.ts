@@ -20,6 +20,11 @@ import {
  *    Incoming messages are free.
  * 3. The app polls `complete` with the secret only it holds. Once confirmed,
  *    we find or create the Supabase user and return a session.
+ *
+ * App Review: Apple's reviewers can't send a WhatsApp message from the review
+ * number, so for the numbers in APP_REVIEW_PHONES `start` says `review: true`
+ * and the app asks for the review code (APP_REVIEW_CODE) instead. One guess
+ * per code shown, and `start` allows five an hour, so it can't be guessed.
  */
 
 export const MAX_STARTS_PER_HOUR = 5;
@@ -52,6 +57,12 @@ export interface PhoneAuthStore {
   sessionForPhone(phone: string): Promise<Session>;
 }
 
+/** Sign-in for Apple's reviewers, from the environment. Null when switched off. */
+export interface AppReview {
+  phones: string[];
+  code: string;
+}
+
 export class PhoneAuthError extends Error {
   constructor(
     public readonly status: number,
@@ -70,6 +81,7 @@ export async function start(
   businessNumber: string,
   now = new Date(),
   rawApp: unknown = 'driver',
+  review: AppReview | null = null,
 ) {
   const app = typeof rawApp === 'string' && rawApp in CODE_PREFIXES ? (rawApp as keyof typeof CODE_PREFIXES) : 'driver';
   const phone = typeof rawPhone === 'string' ? normalisePhone(rawPhone) : null;
@@ -97,7 +109,49 @@ export async function start(
     code,
     whatsappUrl: whatsAppLink(businessNumber, code, app),
     expiresAt: expiresAt.toISOString(),
+    review: isReviewPhone(review, phone),
   };
+}
+
+const isReviewPhone = (review: AppReview | null, phone: string) => !!review && review.phones.includes(phone);
+
+/** Checks the app's secret and returns the live verification, or throws. */
+async function liveVerification(store: PhoneAuthStore, verificationId: unknown, secret: unknown) {
+  if (typeof verificationId !== 'string' || typeof secret !== 'string' || !/^[0-9a-f-]{36}$/i.test(verificationId)) {
+    throw new PhoneAuthError(400, 'invalid_request', 'Missing verification details.');
+  }
+  const v = await store.getVerification(verificationId);
+  const given = Buffer.from(hash(secret), 'hex');
+  if (!v || !timingSafeEqual(given, Buffer.from(v.secret_hash, 'hex'))) {
+    throw new PhoneAuthError(404, 'not_found', 'Verification not found. Start again.');
+  }
+  if (v.consumed_at) throw new PhoneAuthError(409, 'already_used', 'This code was already used. Start again.');
+  return v;
+}
+
+/** App Review sign-in: the review code stands in for the WhatsApp message. */
+export async function completeWithReviewCode(
+  store: PhoneAuthStore,
+  review: AppReview | null,
+  verificationId: unknown,
+  secret: unknown,
+  rawCode: unknown,
+  now = new Date(),
+): Promise<{ status: 'verified'; session: Session }> {
+  const v = await liveVerification(store, verificationId, secret);
+  if (!review || !isReviewPhone(review, v.phone)) {
+    throw new PhoneAuthError(403, 'not_review', 'Send the code on WhatsApp to sign in.');
+  }
+  if (new Date(v.expires_at) <= now) throw new PhoneAuthError(410, 'expired', 'The code expired. Start again.');
+  // Any answer uses up this verification, so each guess needs a new start.
+  if (!(await store.consume(v.id, now))) {
+    throw new PhoneAuthError(409, 'already_used', 'This code was already used. Start again.');
+  }
+  const code = typeof rawCode === 'string' ? rawCode.trim() : '';
+  const a = Buffer.from(hash(code), 'hex');
+  const b = Buffer.from(hash(review.code), 'hex');
+  if (!timingSafeEqual(a, b)) throw new PhoneAuthError(401, 'wrong_review_code', 'That review code is wrong. Start again.');
+  return { status: 'verified', session: await store.sessionForPhone(v.phone) };
 }
 
 /** Handles one incoming WhatsApp text. Returns the sender's phone if it confirmed a sign-in. */
@@ -119,15 +173,7 @@ export async function complete(
   secret: unknown,
   now = new Date(),
 ): Promise<{ status: 'waiting' } | { status: 'verified'; session: Session }> {
-  if (typeof verificationId !== 'string' || typeof secret !== 'string' || !/^[0-9a-f-]{36}$/i.test(verificationId)) {
-    throw new PhoneAuthError(400, 'invalid_request', 'Missing verification details.');
-  }
-  const v = await store.getVerification(verificationId);
-  const given = Buffer.from(hash(secret), 'hex');
-  if (!v || !timingSafeEqual(given, Buffer.from(v.secret_hash, 'hex'))) {
-    throw new PhoneAuthError(404, 'not_found', 'Verification not found. Start again.');
-  }
-  if (v.consumed_at) throw new PhoneAuthError(409, 'already_used', 'This code was already used. Start again.');
+  const v = await liveVerification(store, verificationId, secret);
   if (!v.confirmed_at) {
     if (new Date(v.expires_at) <= now) {
       throw new PhoneAuthError(410, 'expired', 'The code expired. Start again.');

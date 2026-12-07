@@ -1,0 +1,10 @@
+/* The public privacy and support pages. Same look as the tracking page. */
+.legal { max-width: 640px; margin: 0 auto; padding: 0 16px 48px; line-height: 1.55; }
+.legal-head { display: flex; align-items: center; gap: 10px; padding: 16px 0 12px; }
+.legal-head .wordmark { font-family: var(--font-head); font-weight: 900; font-size: 1.5rem; color: var(--ink); }
+.legal h1 { font-size: 2rem; line-height: 1.1; margin: 8px 0 4px; }
+.legal h2 { font-size: 1.25rem; margin: 28px 0 6px; }
+.legal p, .legal ul { margin: 0 0 10px; }
+.legal li { margin-bottom: 6px; }
+.legal .small { font-size: 0.875rem; color: var(--muted); }
+.legal a { color: var(--link); font-weight: 700; }

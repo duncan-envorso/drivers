@@ -33,6 +33,7 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   // API routes authenticate themselves; static files need no session; /t/ is
-  // the riders' tracking page, opened from a signed link.
-  matcher: ['/((?!api/|t/|_next/static|_next/image|favicon.ico).*)'],
+  // the riders' tracking page, opened from a signed link; /privacy and
+  // /support are public pages the app store listings link to.
+  matcher: ['/((?!api/|t/|privacy$|support$|_next/static|_next/image|favicon.ico).*)'],
 };

@@ -4,6 +4,7 @@ import {
   MAX_STARTS_PER_HOUR,
   PhoneAuthError,
   complete,
+  completeWithReviewCode,
   confirmFromWhatsApp,
   start,
   type PhoneAuthStore,
@@ -152,5 +153,56 @@ describe('WhatsApp webhook helpers', () => {
     expect(textMessages(payload)).toEqual([{ from: '27821234567', body: 'DRIVE ABC234' }]);
     expect(textMessages({})).toEqual([]);
     expect(textMessages(null)).toEqual([]);
+  });
+});
+
+describe('App Review sign-in', () => {
+  const review = { phones: ['+27600000001'], code: 'review-1234' };
+
+  it('signs the review number in with the review code', async () => {
+    const { store, sessionForPhone } = memoryStore();
+    const s = await start(store, '060 000 0001', BUSINESS, new Date(), 'rider', review);
+    expect(s.review).toBe(true);
+    const res = await completeWithReviewCode(store, review, s.verificationId, s.secret, ' review-1234 ');
+    expect(res.status).toBe('verified');
+    expect(sessionForPhone).toHaveBeenCalledWith('+27600000001');
+  });
+
+  it('never offers the review code to other numbers', async () => {
+    const { store } = memoryStore();
+    const s = await start(store, '082 123 4567', BUSINESS, new Date(), 'rider', review);
+    expect(s.review).toBe(false);
+    await expect(completeWithReviewCode(store, review, s.verificationId, s.secret, 'review-1234')).rejects.toMatchObject({
+      code: 'not_review',
+    });
+  });
+
+  it('is off when not configured', async () => {
+    const { store } = memoryStore();
+    const s = await start(store, '060 000 0001', BUSINESS, new Date(), 'rider', null);
+    expect(s.review).toBe(false);
+    await expect(completeWithReviewCode(store, null, s.verificationId, s.secret, 'review-1234')).rejects.toMatchObject({
+      code: 'not_review',
+    });
+  });
+
+  it('allows one guess per code shown', async () => {
+    const { store, sessionForPhone } = memoryStore();
+    const s = await start(store, '060 000 0001', BUSINESS, new Date(), 'rider', review);
+    await expect(completeWithReviewCode(store, review, s.verificationId, s.secret, 'wrong')).rejects.toMatchObject({
+      code: 'wrong_review_code',
+    });
+    await expect(completeWithReviewCode(store, review, s.verificationId, s.secret, 'review-1234')).rejects.toMatchObject({
+      code: 'already_used',
+    });
+    expect(sessionForPhone).not.toHaveBeenCalled();
+  });
+
+  it('needs the secret only the app holds', async () => {
+    const { store } = memoryStore();
+    const s = await start(store, '060 000 0001', BUSINESS, new Date(), 'rider', review);
+    await expect(completeWithReviewCode(store, review, s.verificationId, 'nope', 'review-1234')).rejects.toBeInstanceOf(
+      PhoneAuthError,
+    );
   });
 });

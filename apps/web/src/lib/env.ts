@@ -1,3 +1,5 @@
+import { normalisePhone } from '@drivers/shared';
+
 function required(name: string): string {
   const value = process.env[name];
   if (!value) throw new Error(`Missing environment variable ${name}`);
@@ -24,5 +26,16 @@ export const env = {
   publicSiteUrl: () => process.env.PUBLIC_SITE_URL || null,
   // Supabase needs an email to issue a session. Drivers never see it and no
   // mail is sent to it.
+  // Sign-in for Apple's reviewers, who can't send the WhatsApp message: numbers
+  // (comma separated) that may sign in with APP_REVIEW_CODE instead. Off unless
+  // both are set; the code must be at least 8 characters.
+  appReview: () => {
+    const code = process.env.APP_REVIEW_CODE?.trim() ?? '';
+    const phones = (process.env.APP_REVIEW_PHONES ?? '')
+      .split(',')
+      .map((p) => normalisePhone(p.trim()))
+      .filter((p): p is string => !!p);
+    return code.length >= 8 && phones.length > 0 ? { phones, code } : null;
+  },
   phoneLoginEmailDomain: () => process.env.PHONE_LOGIN_EMAIL_DOMAIN || 'phone.invalid',
 };

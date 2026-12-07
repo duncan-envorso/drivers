@@ -199,3 +199,13 @@ Everything below has a free tier. Nothing here needs a credit card except Meta, 
    ```
 
    Then build with `npx eas-cli@latest build -p android --profile preview`. Only the public anon key goes in the apps; never put the service role key there.
+
+   **iPhone.** Production builds go to TestFlight and the App Store. The apps are iPhone only (they still run on an iPad in iPhone mode), so App Store Connect asks only for iPhone screenshots. From `apps/rider` or `apps/driver`:
+
+   ```sh
+   npx eas-cli@latest build -p ios --profile production   # asks for your Apple ID the first time and makes the certificates
+   npx eas-cli@latest submit -p ios --latest              # uploads to App Store Connect, creating the app if needed
+   ```
+7. **App Review.** Apple's reviewers need to sign in, but can't send the WhatsApp message. Set `APP_REVIEW_PHONES` (a comma-separated list of numbers you don't use for anything else, say one for the rider app and one for the driver app) and `APP_REVIEW_CODE` (at least 8 characters) in Vercel. Those numbers then get a box for the code instead of the WhatsApp step: one try per code, five an hour. Put a number and the code in the *Sign-in information* of each App Store listing. Sign in to the driver review number once yourself, add a car and photos for its documents, and approve them in the dashboard, so the reviewer can go online. That driver is real to dispatch, so it can be offered riders' trips while online.
+
+   The listings also need a privacy policy and a support page: `https://<your-app>.vercel.app/privacy` and `/support`, which need no sign-in. Both apps have *Delete my account* (rider: profile and settings; driver: your details), which Apple requires. It removes the sign-in, profile, driver record, vehicle, documents and their files; finished trips stay without the person's name (`delete_account` in the `account_deletion` migration).

@@ -5,7 +5,7 @@ import { ActivityIndicator, KeyboardAvoidingView, Linking, ScrollView, StyleShee
 import { Icon, Mark } from '@/components/brand';
 import { LangSwitch } from '@/components/lang-switch';
 import { Big, Body, Button, Choice, Display, ErrorText, Field, Heading, Hero, Notice, Screen, TopBar, colors } from '@/components/ui';
-import { ApiError, completeWhatsAppSignIn, startWhatsAppSignIn, type StartResult } from '@/lib/api';
+import { ApiError, completeWhatsAppSignIn, reviewSignIn, startWhatsAppSignIn, type StartResult } from '@/lib/api';
 import { useCopy } from '@/lib/copy';
 import { useLang } from '@/lib/lang';
 import { supabase } from '@/lib/supabase';
@@ -24,6 +24,7 @@ export default function SignIn() {
   const [pending, setPending] = useState<StartResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [reviewCode, setReviewCode] = useState('');
   const polling = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const stopPolling = () => {
@@ -43,6 +44,8 @@ export default function SignIn() {
       const result = await startWhatsAppSignIn(phone);
       setPending(result);
       setStep('waiting');
+      // App Review numbers type a code instead of sending the WhatsApp message.
+      if (result.review) return;
       await openWhatsApp(result);
       poll(result);
     } catch (e) {
@@ -57,6 +60,26 @@ export default function SignIn() {
       await Linking.openURL(result.whatsappUrl);
     } catch {
       setError(c.noWhatsApp);
+    }
+  }
+
+  async function signInWithReviewCode(result: StartResult) {
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await reviewSignIn(result.verificationId, result.secret, reviewCode);
+      if (res.status !== 'verified') throw new Error('not verified');
+      const { error: sessionError } = await supabase.auth.setSession(res.session);
+      if (sessionError) throw sessionError;
+      router.replace('/home');
+    } catch (e) {
+      // Each code allows one try, so start again from the number.
+      setPending(null);
+      setReviewCode('');
+      setStep('phone');
+      setError(e instanceof ApiError ? e.message : c.somethingWrong);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -167,6 +190,28 @@ export default function SignIn() {
               <Body muted size={14} center>
                 {c.legal}
               </Body>
+            </>
+          ) : pending.review ? (
+            <>
+              <Display size={34}>{c.reviewCodeLabel}</Display>
+              <Field
+                label={c.reviewCodeLabel}
+                value={reviewCode}
+                onChangeText={setReviewCode}
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoFocus
+                returnKeyType="go"
+                onSubmitEditing={() => signInWithReviewCode(pending)}
+              />
+              <ErrorText>{error}</ErrorText>
+              <View style={{ flex: 1 }} />
+              <Button
+                title={c.reviewSignIn}
+                onPress={() => signInWithReviewCode(pending)}
+                loading={busy}
+                disabled={!reviewCode.trim()}
+              />
             </>
           ) : (
             <>
