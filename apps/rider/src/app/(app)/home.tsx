@@ -22,6 +22,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, Keyboard, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from 'react-native';
 import { Icon, Wordmark } from '@/components/brand';
+import { DeleteAccountButton } from '@/components/delete-account';
 import { LangSwitch } from '@/components/lang-switch';
 import { PlaceSearch } from '@/components/place-search';
 import { TripMap } from '@/components/trip-map';
@@ -874,7 +875,7 @@ function JoinWithCode({
   );
 }
 
-/** Language and sign out, from the profile button. */
+/** Language, sign out and account deletion, from the profile button. */
 function Settings({ open, onClose }: { open: boolean; onClose: () => void }) {
   const c = useCopy();
   return (
@@ -887,6 +888,7 @@ function Settings({ open, onClose }: { open: boolean; onClose: () => void }) {
         <LangSwitch />
       </View>
       <Button title={c.signOut} icon="signOut" variant="outline" onPress={() => supabase.auth.signOut()} />
+      <DeleteAccountButton />
       <Button title={c.close} variant="quiet" onPress={onClose} />
     </Sheet>
   );

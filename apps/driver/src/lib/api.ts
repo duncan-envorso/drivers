@@ -10,12 +10,12 @@ export class ApiError extends Error {
   }
 }
 
-async function post<T>(path: string, body: unknown): Promise<{ status: number; data: T }> {
+async function post<T>(path: string, body: unknown, token?: string): Promise<{ status: number; data: T }> {
   let res: Response;
   try {
     res = await fetch(`${base}${path}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify(body),
     });
   } catch {
@@ -35,6 +35,8 @@ export interface StartResult {
   code: string;
   whatsappUrl: string;
   expiresAt: string;
+  /** An App Review number: the app asks for the review code instead of waiting for WhatsApp. */
+  review?: boolean;
 }
 
 export type CompleteResult =
@@ -46,3 +48,11 @@ export const startWhatsAppSignIn = (phone: string) =>
 
 export const completeWhatsAppSignIn = (verificationId: string, secret: string) =>
   post<CompleteResult>('/api/auth/whatsapp/complete', { verificationId, secret }).then((r) => r.data);
+
+/** Apple's reviewers can't send the WhatsApp message, so they type a review code. */
+export const reviewSignIn = (verificationId: string, secret: string, code: string) =>
+  post<CompleteResult>('/api/auth/review', { verificationId, secret, code }).then((r) => r.data);
+
+/** Deletes the signed-in person's account for good. */
+export const deleteAccount = (accessToken: string) =>
+  post<{ deleted: true }>('/api/account/delete', {}, accessToken).then((r) => r.data);

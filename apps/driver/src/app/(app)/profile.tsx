@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { DeleteAccountButton } from '@/components/delete-account';
 import { Body, Button, Card, ErrorText, Field, Screen, TopBar, colors } from '@/components/ui';
 import { useCopy } from '@/lib/copy';
 import { useDriver } from '@/lib/driver';
@@ -110,6 +111,9 @@ export default function Profile() {
             </View>
           </Card>
           <ErrorText>{error}</ErrorText>
+          <View style={{ marginTop: 24 }}>
+            <DeleteAccountButton />
+          </View>
         </ScrollView>
         <View style={styles.footer}>
           <Button title={c.save} onPress={save} loading={saving} disabled={!loaded} />
